@@ -17,7 +17,7 @@ export async function GET(request) {
   try {
     const { searchParams } = new URL(request.url);
     const page = Math.max(parseInt(searchParams.get('page')) || 1, 1);
-    const limit = Math.min(parseInt(searchParams.get('limit')) || 10, 50);
+    const limit = Math.max(1, Math.min(parseInt(searchParams.get('limit')) || 10, 50));
     const skip = (page - 1) * limit;
 
     const preferredLangs = await getUserPreferredLanguages(request);
@@ -42,15 +42,16 @@ export async function GET(request) {
       trailerQuery.language = { $in: [null, ...languages.map(({ code }) => code)] };
     }
 
-    const [trailers, total] = await Promise.all([
+    const [trailers, movies] = await Promise.all([
       SeasonTrailer.find(trailerQuery)
         .populate({ path: 'seriesId', select: 'title posterUrl bannerUrl thumbnailUrl genres ageRating description releaseYear type cast' })
         .populate({ path: 'seasonId', select: 'seasonNumber title poster' })
         .sort({ createdAt: -1, _id: -1 })
-        .skip(skip)
-        .limit(limit)
         .lean(),
-      SeasonTrailer.countDocuments(trailerQuery),
+      Content.find({ type: 'movie', isActive: true, isDeleted: { $ne: true },
+        isComingSoon: { $ne: true },
+        ...(preferredLangs.length ? { language: { $in: preferredLangs } } : {}),
+      }).select('title posterUrl bannerUrl thumbnailUrl genres ageRating description releaseYear type createdAt trailerUrl +primaryLanguage +publishedMovie +localizations +inactiveMovieLanguages').lean(),
     ]);
 
     const resolvedTrailers = trailers.map((t) => {
@@ -67,6 +68,7 @@ export async function GET(request) {
 
       return {
         _id: t._id,
+        createdAt: t.createdAt,
         badge: t.createdAt && new Date(t.createdAt).getTime() > Date.now() - 14 * 86400000 ? 'NEW' : '',
         eyebrow: (Array.isArray(t.seriesId?.cast) ? t.seriesId.cast[0]?.name : t.seriesId?.cast?.actors?.[0]?.name) || '',
         videoUrl: resolveUrl(videoUrl),
@@ -92,9 +94,33 @@ export async function GET(request) {
       };
     }).filter(Boolean);
 
-    const totalPages = Math.ceil(total / limit);
+    const languageRows = await Language.find({ isActive: true }).select('code englishName').lean();
+    const preferredCodes = preferredLangs.length
+      ? new Set(languageRows.filter(l => preferredLangs.includes(l.englishName)).map(l => l.code)) : null;
+    for (const movie of movies) {
+      const variants = movie.publishedMovie ?? movie.localizations ?? [];
+      const available = variants.filter(v => v.language &&
+        !movie.inactiveMovieLanguages?.includes(v.language) &&
+        (!preferredCodes || preferredCodes.has(v.language)) &&
+        (v.trailerUrl || (!movie.publishedMovie && v.language === movie.primaryLanguage && movie.trailerUrl)));
+      const variant = available.find(v => v.language === movie.primaryLanguage) ?? available[0];
+      if (!variant) continue;
+      resolvedTrailers.push({
+        _id: movie._id, language: variant.language, createdAt: movie.createdAt,
+        videoUrl: resolveUrl(variant.trailerUrl || movie.trailerUrl),
+        series: { _id: movie._id, type: 'movie', title: variant.title || movie.title,
+          poster: resolveUrl(variant.posterUrl || movie.posterUrl),
+          banner: resolveUrl(movie.bannerUrl), thumbnail: resolveUrl(movie.thumbnailUrl),
+          genres: movie.genres, ageRating: movie.ageRating || '',
+          description: variant.description || movie.description || '', releaseYear: movie.releaseYear },
+        season: null,
+      });
+    }
+    resolvedTrailers.sort((a, b) => (new Date(b.createdAt).getTime() || 0) -
+      (new Date(a.createdAt).getTime() || 0) || String(b._id).localeCompare(String(a._id)));
+    const totalPages = Math.ceil(resolvedTrailers.length / limit);
 
-    return Response.json({ success: true, trailers: resolvedTrailers, page, totalPages });
+    return Response.json({ success: true, trailers: resolvedTrailers.slice(skip, skip + limit), page, totalPages });
   } catch (err) {
     console.error('[public API/trailers] GET error:', err);
     return Response.json(
