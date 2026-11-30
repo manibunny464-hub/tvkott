@@ -12,29 +12,29 @@ import Language from '../models/Language';
 export async function getUserPreferredLanguages(request, { activeOnly = false } = {}) {
   try {
     let token = null;
-    
+
     // 1. Check Authorization Header (Bearer token)
     const authHeader = request.headers.get('authorization') || '';
     if (authHeader && authHeader.startsWith('Bearer ')) {
       token = authHeader.slice(7);
     }
-    
+
     // 2. Check Custom Headers
     if (!token) {
       token = request.headers.get('x-auth-token') || request.headers.get('token');
     }
-    
+
     // 3. Check Cookies
     if (!token) {
       token = request.cookies.get('token')?.value || request.cookies.get('tvk_admin_session')?.value;
     }
-    
+
     // 4. Check Query Parameter
     if (!token) {
       const { searchParams } = new URL(request.url);
       token = searchParams.get('token');
     }
-    
+
     if (!token) return [];
 
     const decoded = verifyToken(token);
@@ -54,14 +54,6 @@ export async function getUserPreferredLanguages(request, { activeOnly = false } 
       }).select('englishName').lean();
 
       return languageDocs.map(l => l.englishName).filter(Boolean);
-    }
-
-    if (dbUser.appLanguage) {
-      const appLangDoc = await Language.findOne({
-        code: String(dbUser.appLanguage).trim().toLowerCase(),
-        ...(activeOnly ? { isActive: true } : {}),
-      }).select('englishName').lean();
-      if (appLangDoc?.englishName) return [appLangDoc.englishName];
     }
 
     return [];
