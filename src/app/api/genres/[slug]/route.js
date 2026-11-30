@@ -39,6 +39,9 @@ export async function GET(request, { params }) {
       query.language = { $in: preferredLangs };
     }
 
+    const validSeriesIds = await getValidSeriesIds();
+    query.$and = [{ $or: [{ type: { $ne: 'series' } }, { _id: { $in: validSeriesIds } }] }];
+
     const [rawContent, totalRaw] = await Promise.all([
       Content.find(
         query,
@@ -50,12 +53,8 @@ export async function GET(request, { params }) {
       Content.countDocuments(query),
     ]);
 
-    const validSeriesSet = new Set(await getValidSeriesIds());
-    const content = rawContent.filter(
-      (item) => item.type !== 'series' || validSeriesSet.has(item._id.toString())
-    );
-
-    const totalPages = Math.ceil(content.length / limit) || 1;
+    const content = rawContent;
+    const totalPages = Math.ceil(totalRaw / limit) || 1;
 
     return Response.json({
       success: true,
@@ -68,7 +67,7 @@ export async function GET(request, { params }) {
       content,
       page,
       totalPages,
-      total: content.length,
+      total: totalRaw,
     });
   } catch (error) {
     console.error('[genres/[slug]] GET error:', error);

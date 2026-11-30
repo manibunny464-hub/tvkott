@@ -52,6 +52,7 @@ const ContentSchema = new mongoose.Schema({
     type: String,
   },
   subtitlesEnabled: { type: Boolean },
+  isDownloadable: { type: Boolean, default: false },
   inactiveMovieLanguages: { type: [String], default: undefined, select: false },
   movieHiddenByLanguage: { type: Boolean, select: false },
   publishedMovie: { type: mongoose.Schema.Types.Mixed, select: false },

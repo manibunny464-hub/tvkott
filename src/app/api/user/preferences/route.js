@@ -4,7 +4,6 @@ import { requireAuth } from '@/lib/authMiddleware';
 import User from '@/models/User';
 import Language from '@/models/Language';
 
-const VALID_APP_LANGUAGES = ['en', 'ml', 'te', 'hi', 'ta'];
 
 async function handlePreferenceUpdate(request) {
   const { user, error } = await requireAuth(request);
@@ -78,9 +77,9 @@ async function handlePreferenceUpdate(request) {
 
     if (rawAppLang !== undefined) {
       const appLangLower = String(rawAppLang).trim().toLowerCase();
-      if (!VALID_APP_LANGUAGES.includes(appLangLower)) {
+      if (typeof rawAppLang !== 'string' || appLangLower.length > 40 || !await Language.exists({ code: appLangLower, isActive: true })) {
         return Response.json(
-          { success: false, message: `appLanguage must be one of: ${VALID_APP_LANGUAGES.join(', ')}` },
+          { success: false, message: 'Select an active language from the language list.' },
           { status: 400 }
         );
       }

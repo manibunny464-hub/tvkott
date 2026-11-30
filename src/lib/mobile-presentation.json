@@ -1,0 +1,18 @@
+{
+  "homeSections": [
+    {"source": "continueWatching", "id": "continue", "title": "Continue Watching"},
+    {"source": "trending", "id": "trending", "title": "Trending Now"},
+    {"source": "series", "id": "series", "title": "Series"},
+    {"source": "movies", "id": "movies", "title": "Movies"}
+  ],
+  "countryCodes": ["+91"],
+  "otpResendSeconds": 45,
+  "premiumCancellationText": "Manage your subscription from your profile.",
+  "premiumSecurityFeatures": [
+    {"icon": "lock", "label": "Secure checkout"},
+    {"icon": "privacy", "label": "Privacy settings"},
+    {"icon": "support", "label": "Customer support"}
+  ],
+  "premiumImageUrl": "/mobile/artwork/premium_woman.png",
+  "genreIcons": {"drama": "drama", "romance": "heart", "thriller": "bolt", "comedy": "smile", "horror": "horror", "action": "action"}
+}

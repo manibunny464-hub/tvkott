@@ -87,6 +87,7 @@ export async function buildContentPayload({ data, formData, type }) {
     type,
     duration: Number(data.duration || 0),
     pricing: data.pricing || 'free',
+    ...(data.isDownloadable !== undefined ? { isDownloadable: toBoolean(data.isDownloadable) } : {}),
     freeEpisodeCount: Number(data.freeEpisodeCount || 0),
     isTrending: toBoolean(data.isTrending),
     isBlockbuster: toBoolean(data.isBlockbuster),

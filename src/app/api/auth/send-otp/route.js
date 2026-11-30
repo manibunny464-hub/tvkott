@@ -1,4 +1,6 @@
 import crypto from 'crypto';
+import { getMasterSettings } from '@/lib/admin/data';
+import presentationDefaults from '@/lib/mobile-presentation.json';
 import dbConnect from '@/lib/db';
 import Otp from '@/models/Otp';
 import { authErrorResponse } from '@/lib/authErrors';
@@ -17,15 +19,17 @@ export async function POST(request) {
 
     await dbConnect({ skipMaintenance: true });
 
-    // Rate-limit: 1 OTP request every 45 seconds per phone number
+    const settings = await getMasterSettings();
+    const resendSeconds = settings.mobileUi?.presentation?.otpResendSeconds ?? presentationDefaults.otpResendSeconds;
+    // The same admin setting is exposed to the mobile countdown.
     const recentOtp = await Otp.findOne({
       phone,
-      createdAt: { $gt: new Date(Date.now() - 45 * 1000) },
+      createdAt: { $gt: new Date(Date.now() - resendSeconds * 1000) },
     }).select('_id').lean();
 
     if (recentOtp) {
       return Response.json(
-        { success: false, message: 'Please wait 45 seconds before requesting another OTP.' },
+        { success: false, message: `Please wait ${resendSeconds} seconds before requesting another OTP.`, resendSeconds },
         { status: 429 }
       );
     }
@@ -39,7 +43,7 @@ export async function POST(request) {
 
     // TODO: replace with real SMS provider
 
-    return Response.json({ success: true, message: 'OTP sent', ...(process.env.NODE_ENV === 'development' ? { otp } : {}) }, { headers: { 'Cache-Control': 'no-store' } });
+    return Response.json({ success: true, message: 'OTP sent', resendSeconds, ...(process.env.NODE_ENV === 'development' ? { otp } : {}) }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
     return authErrorResponse(error, 'send-otp');
   }

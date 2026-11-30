@@ -36,11 +36,12 @@ export async function getTrailerSettings(trailerKey) {
 
 export async function getTrailerEngagement(trailerKey, userId) {
   const settings = await getTrailerSettings(trailerKey);
-  const [like, count] = await Promise.all([
+  const [like, count, commentCount] = await Promise.all([
     settings.likesEnabled && userId && Interaction.exists({ trailerKey, kind: 'like', userId }),
     settings.likesEnabled && settings.showLikeCount && Interaction.countDocuments({ trailerKey, kind: 'like' }),
+    Interaction.countDocuments({ trailerKey, kind: 'comment', hidden: false }),
   ]);
-  return { ...settings, liked: Boolean(like), ...(typeof count === 'number' ? { likesCount: count } : {}) };
+  return { ...settings, commentCount, liked: Boolean(like), ...(typeof count === 'number' ? { likesCount: count } : {}) };
 }
 
 export function interactionError(message, status) {

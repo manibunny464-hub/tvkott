@@ -44,7 +44,7 @@ export async function GET(request) {
 
     const [trailers, total] = await Promise.all([
       SeasonTrailer.find(trailerQuery)
-        .populate({ path: 'seriesId', select: 'title poster banner thumbnail genres rating releaseYear' })
+        .populate({ path: 'seriesId', select: 'title posterUrl bannerUrl thumbnailUrl genres ageRating description releaseYear type cast' })
         .populate({ path: 'seasonId', select: 'seasonNumber title poster' })
         .sort({ createdAt: -1, _id: -1 })
         .skip(skip)
@@ -67,16 +67,20 @@ export async function GET(request) {
 
       return {
         _id: t._id,
+        badge: t.createdAt && new Date(t.createdAt).getTime() > Date.now() - 14 * 86400000 ? 'NEW' : '',
+        eyebrow: (Array.isArray(t.seriesId?.cast) ? t.seriesId.cast[0]?.name : t.seriesId?.cast?.actors?.[0]?.name) || '',
         videoUrl: resolveUrl(videoUrl),
         ...(t.language ? { language: t.language } : {}),
         series: t.seriesId ? {
           _id: t.seriesId._id,
+          type: t.seriesId.type,
           title: t.seriesId.title,
-          poster: resolveUrl(t.seriesId.poster),
-          banner: resolveUrl(t.seriesId.banner),
-          thumbnail: resolveUrl(t.seriesId.thumbnail),
+          poster: resolveUrl(t.seriesId.posterUrl),
+          banner: resolveUrl(t.seriesId.bannerUrl),
+          thumbnail: resolveUrl(t.seriesId.thumbnailUrl),
           genres: t.seriesId.genres,
-          rating: t.seriesId.rating,
+          ageRating: t.seriesId.ageRating || '',
+          description: t.seriesId.description || '',
           releaseYear: t.seriesId.releaseYear
         } : null,
         season: t.seasonId ? {

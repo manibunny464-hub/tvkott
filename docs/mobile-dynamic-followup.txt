@@ -1,0 +1,18 @@
+Mobile dynamic fields and downloads
+
+GET languages drives app-language cards (code, englishName, nativeName, imageUrl).
+GET subscription/plans supplies Home promotion and premium page; no active plan means no promotion.
+GET mobile/config config.platformName supplies receipt branding.
+GET user/transactions/{id} populates planId.iconFeatures, planId.benefits and features.
+GET trailers/{id}/engagement includes commentCount for non-hidden comments, independent of pagination.
+GET content/{id} includes authorized episode subtitleFile alongside existing movie subtitle tracks.
+POST user/offline-manifest accepts contentId, optional episodeId, language and quality. It enforces session, published episode, title availability, download toggle, subscription feature and quality; returns download.videoUrl, expiresAt and subtitle tracks. Only MP4 is supported. Expiry is seven days maximum, capped by subscription end. The device stores files only after completion; this API does not create a completed-download record.
+Admin Movie Details has Allow offline downloads; default false, no existing content is enabled automatically. Episode toggle is unchanged.
+App requires these backend changes deployed. No production records were modified.
+Validation: tests/offline-manifest.cjs uses isolated handler dependencies, no live DB or payment calls.
+
+Remaining hardcoded content follow-up
+Mobile config now returns checkoutName, shareBaseUrl, splashUrl, logoUrl and translations. Super admins edit mobileUi in Settings > Mobile app copy and links. Missing entries retain the English source. 588 source keys and 107 Telugu overrides ship with the backend; other languages/additional translations are configured in the editor.
+Public share links use /content/{contentId}, validate active published content and render its metadata. The public origin follows the configured URL or incoming host, including LAN development.
+Trailers now expose description, ageRating, type, correct artwork, first cast member and a createdAt-based NEW badge; the app uses real list length. Home badges reflect flags or actual curated row membership.
+Design colours/spacing/fonts stay unchanged. App copy/logo settings are cached to support offline startup.

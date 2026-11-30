@@ -44,17 +44,27 @@ export async function getUserPreferredLanguages(request, { activeOnly = false } 
     if (!userId || !/^[0-9a-fA-F]{24}$/.test(userId)) return [];
 
     await dbConnect();
-    const dbUser = await User.findById(userId, { contentLanguages: 1 }).lean();
-    if (!dbUser || !dbUser.contentLanguages || dbUser.contentLanguages.length === 0) {
-      return [];
+    const dbUser = await User.findById(userId, { contentLanguages: 1, appLanguage: 1 }).lean();
+    if (!dbUser) return [];
+
+    if (Array.isArray(dbUser.contentLanguages) && dbUser.contentLanguages.length > 0) {
+      const languageDocs = await Language.find({
+        _id: { $in: dbUser.contentLanguages },
+        ...(activeOnly ? { isActive: true } : {}),
+      }).select('englishName').lean();
+
+      return languageDocs.map(l => l.englishName).filter(Boolean);
     }
 
-    const languageDocs = await Language.find({
-      _id: { $in: dbUser.contentLanguages },
-      ...(activeOnly ? { isActive: true } : {}),
-    }).select('englishName').lean();
+    if (dbUser.appLanguage) {
+      const appLangDoc = await Language.findOne({
+        code: String(dbUser.appLanguage).trim().toLowerCase(),
+        ...(activeOnly ? { isActive: true } : {}),
+      }).select('englishName').lean();
+      if (appLangDoc?.englishName) return [appLangDoc.englishName];
+    }
 
-    return languageDocs.map(l => l.englishName).filter(Boolean);
+    return [];
   } catch (err) {
     console.error('Error resolving user preferred languages:', err);
     return [];

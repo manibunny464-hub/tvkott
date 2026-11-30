@@ -37,15 +37,16 @@ export async function GET(request, { params }) {
   const Bucket = storage?.bucket || process.env.S3_BUCKET_NAME;
   const bases = [
     `https://${Bucket}.s3.${process.env.AWS_REGION}.amazonaws.com`,
+    process.env.S3_BUCKET_NAME ? `https://${process.env.S3_BUCKET_NAME}.s3.${process.env.AWS_REGION}.amazonaws.com` : null,
     storage?.cdnUrl, process.env.CDN_URL, process.env.CLOUDFRONT_URL,
   ].filter(Boolean).map(base => base.replace(/\/$/, '') + '/');
   if (!key) {
     const base = bases.find(candidate => savedUrl.startsWith(candidate));
     if (base) key = savedUrl.slice(base.length).split('?')[0];
-    else if (savedUrl.startsWith('trailers/')) key = savedUrl;
+    else if (savedUrl.startsWith('trailers/') || savedUrl.startsWith('demo/videos/')) key = savedUrl;
     else if (savedUrl.startsWith('https://')) return new Response(null, { status: 307, headers: { ...headers, Location: savedUrl } });
   }
-  if (!Bucket || !/^trailers\/[a-zA-Z0-9._-]+$/.test(key || '')) return notFound();
+  if (!Bucket || !/^(trailers|demo\/videos)\/[a-zA-Z0-9._-]+$/.test(key || '')) return notFound();
 
   try {
     const url = await getSignedUrl(s3, new GetObjectCommand({ Bucket, Key: key }), { expiresIn: 3600 });

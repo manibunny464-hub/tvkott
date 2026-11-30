@@ -920,6 +920,52 @@
             },
             "description": "Update the app UI language only.\nValid values: en | ml | te | hi | ta\n\nTo update content language preferences use POST /api/user/content-languages."
           }
+        },
+        {
+          "name": "Prepare offline movie or episode download",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{authToken}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"contentId\": \"{{contentId}}\",\n  \"episodeId\": \"{{episodeId}}\",\n  \"language\": \"te\",\n  \"quality\": \"720p\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/api/user/offline-manifest",
+            "description": "Returns an authorized MP4 URL and expiry; it does not mark a download completed. Omit episodeId for a movie. Requires an active published title, its admin download toggle and, for premium content, a plan that permits downloads and the selected quality. Save bytes atomically on device and enforce expiry. 401 session missing; 403 disabled/not entitled; 404 unavailable variant; 409 no MP4."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Download grant has a bounded expiry and media URL\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.success).to.eql(true);",
+                  "  pm.expect(body.download.videoUrl).to.be.a(\"string\");",
+                  "  const expiry = Date.parse(body.download.expiresAt);",
+                  "  pm.expect(expiry).to.be.above(Date.now());",
+                  "  pm.expect(expiry).to.be.at.most(Date.now() + 7 * 86400000);",
+                  "});"
+                ]
+              }
+            }
+          ]
         }
       ]
     },
@@ -3891,6 +3937,36 @@
               ]
             }
           }
+        }
+      ]
+    },
+    {
+      "name": "Mobile UI",
+      "item": [
+        {
+          "name": "Public mobile configuration",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/mobile/config",
+            "description": "Public branding, checkoutName, shareBaseUrl, splashUrl, player flags and language dictionaries. translations[languageCode][English source] resolves copy; English is the fallback. Private storage/payment keys are never returned."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Public mobile config is valid\", () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const b = pm.response.json();",
+                  "  pm.expect(b.success).to.eql(true);",
+                  "  pm.expect(b.config.translations).to.be.an(\"object\");",
+                  "  pm.expect(b.config).not.to.have.property(\"storage\");",
+                  "});"
+                ]
+              }
+            }
+          ]
         }
       ]
     }

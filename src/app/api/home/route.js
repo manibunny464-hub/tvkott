@@ -1,10 +1,13 @@
 import dbConnect from "@/lib/db";
+import { getMasterSettings } from "@/lib/admin/data";
+import presentationDefaults from "@/lib/mobile-presentation.json";
 import { requireAuth } from "@/lib/authMiddleware";
 import User from "@/models/User";
 import Content from "@/models/Content";
 import Episode from "@/models/Episode";
 import Season from "@/models/Season";
 import Genre from "@/models/Genre";
+import Language from "@/models/Language";
 import { getVisibleBanners } from "@/lib/banners";
 import { getUserPreferredLanguages } from "@/lib/userLanguages";
 
@@ -142,7 +145,7 @@ async function fetchContinueWatching(userId, preferredLangs = []) {
   const [contents, episodes] = await Promise.all([
     Content.find(
       contentQuery,
-      { _id: 1, title: 1, thumbnailUrl: 1 },
+      { _id: 1, title: 1, thumbnailUrl: 1, type: 1 },
     ).lean(),
     Episode.find(
       { _id: { $in: episodeIds }, isActive: true, isDeleted: { $ne: true } },
@@ -185,6 +188,7 @@ async function fetchContinueWatching(userId, preferredLangs = []) {
     return {
       contentId: h.contentId,
       title: content.title ?? null,
+      type: content.type,
       thumbnailUrl: content.thumbnailUrl ?? null,
       episodeId: h.episodeId ?? null,
       episodeNumber: episode.episodeNumber ?? null,
@@ -348,14 +352,48 @@ export async function GET(request) {
     result.status === "fulfilled" ? result.value : [],
   );
 
+  // The original mobile Home has a Movies row, independent of curation flags.
+  const movies = await Content.find({
+    type: 'movie', isActive: true, isDeleted: { $ne: true },
+    $or: [
+      { isComingSoon: { $ne: true } },
+      { expectedReleaseDate: { $lte: new Date() } },
+    ],
+    ...(preferredLangs.length ? { language: { $in: preferredLangs } } : {}),
+  }).select('title description posterUrl thumbnailUrl bannerUrl type releaseYear isTrending isBlockbuster')
+    .sort({ updatedAt: -1 }).limit(20).lean();
+
+  // Explicit local preview only. Never write synthetic progress to user accounts.
+  const demoPreview = process.env.NODE_ENV !== 'production' && process.env.HOME_DEMO_CONTENT === 'true';
+  let displayedBanners = banners;
+  let displayedContinue = continueWatching;
+  if (demoPreview) {
+    if (!displayedBanners.length && !bannerLanguages.length) {
+      const languages = await Language.find({ isActive: true }).select('englishName').lean();
+      displayedBanners = await getVisibleBanners(languages.map(language => language.englishName));
+    }
+    if (!displayedContinue.length) {
+      const demoItems = await Content.find({
+        seedBatch: 'tvk-home-demo-v2', type: 'movie', isActive: true, isDeleted: { $ne: true },
+        ...(preferredLangs.length ? { language: { $in: preferredLangs } } : {}),
+      }).limit(4).lean();
+      displayedContinue = demoItems.map(item => ({
+        contentId: item._id, title: item.title, thumbnailUrl: item.thumbnailUrl, type: item.type,
+        watchedSeconds: 3, totalSeconds: 13, progress: 23, isDemo: true,
+      }));
+    }
+  }
+  const settings = await getMasterSettings();
   return Response.json({
     success: true,
     data: {
-      banners,
+      homeSections: settings.mobileUi?.presentation?.homeSections ?? presentationDefaults.homeSections,
+      banners: displayedBanners,
+      movies,
       trending: filterValidContent(trending),
       blockbusters: filterValidContent(blockbusters),
       series: filterValidContent(series),
-      continueWatching,
+      continueWatching: displayedContinue,
       forYou: filterValidContent(forYou),
       genres,
     },

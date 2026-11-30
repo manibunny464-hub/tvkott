@@ -6,6 +6,7 @@ import mongoose from 'mongoose';
 import dbConnect from '@/lib/db';
 import Content from '@/models/Content';
 import Episode from '@/models/Episode';
+import Language from '@/models/Language';
 import Season from '@/models/Season';
 import SeasonTrailer from '@/models/SeasonTrailer';
 import User from '@/models/User';
@@ -39,6 +40,7 @@ function serializeEpisodeLanguages(episode, isAccessible = true) {
       title: lang.title || episode.title || '',
       description: lang.description || episode.description || '',
       thumbnailUrl: resolveUrl(lang.thumbnailUrl) || resolveUrl(episode.thumbnailUrl) || null,
+      subtitleFile: isAccessible ? resolveUrl(lang.subtitleFile) || null : null,
       audioFile: isAccessible ? resolveUrl(lang.audioFile) || null : null,
       videoFiles: (lang.videoFiles || []).map((vf) => ({
         quality: vf.quality,
@@ -59,6 +61,7 @@ function cleanContent(content) {
     trailerPoster,   // eslint-disable-line no-unused-vars
     trailerUrl,      // eslint-disable-line no-unused-vars
     movieIds,        // eslint-disable-line no-unused-vars
+    localizations,   // eslint-disable-line no-unused-vars
     ...rest
   } = content;
   delete rest.isComingSoon;
@@ -119,7 +122,7 @@ export async function GET(request, { params }) {
       _id: objectId,
       isActive: true,
       isDeleted: { $ne: true },
-    }).select('+primaryLanguage').lean();
+    }).select('+primaryLanguage +localizations').lean();
 
     if (!content) {
       return Response.json(
@@ -128,15 +131,20 @@ export async function GET(request, { params }) {
       );
     }
 
-    // Resolve user status
+    // Resolve user status & preferred language
     let isAdded = false;
     let isUserPremium = false;
+    let userAppLanguage = null;
+    let userContentLangIds = [];
     const resolvedUser = resolveUser(request);
     if (resolvedUser?.tvSessionId && !(await checkTvSession(resolvedUser))) {
       return Response.json({ success: false, message: 'TV session expired or revoked' }, { status: 401 });
     }
     if (resolvedUser && resolvedUser.userId) {
-      const dbUser = await User.findById(resolvedUser.userId, { myList: 1, isPremium: 1, premiumExpiry: 1 }).lean();
+      const dbUser = await User.findById(
+        resolvedUser.userId,
+        { myList: 1, isPremium: 1, premiumExpiry: 1, appLanguage: 1, contentLanguages: 1 }
+      ).lean();
       if (dbUser) {
         if (dbUser.myList) {
           isAdded = dbUser.myList.includes(contentId);
@@ -144,6 +152,44 @@ export async function GET(request, { params }) {
         if (dbUser.isPremium && dbUser.premiumExpiry && new Date(dbUser.premiumExpiry) > new Date()) {
           isUserPremium = true;
         }
+        userAppLanguage = dbUser.appLanguage || null;
+        userContentLangIds = Array.isArray(dbUser.contentLanguages) ? dbUser.contentLanguages : [];
+      }
+    }
+
+    // Determine target language (query ?language= -> user's appLanguage -> user's first contentLanguage -> primaryLanguage)
+    const queryLanguage = new URL(request.url).searchParams.get('language');
+    const activeLanguages = await Language.find({ isActive: true }).select('code englishName').lean();
+    const resolveLanguageEntry = (val) => {
+      if (!val) return null;
+      const needle = String(val).trim().toLowerCase();
+      return activeLanguages.find(
+        (l) => l.code?.toLowerCase() === needle || l.englishName?.toLowerCase() === needle
+      ) || null;
+    };
+
+    let targetLang = resolveLanguageEntry(queryLanguage) || resolveLanguageEntry(userAppLanguage);
+    if (!targetLang && userContentLangIds.length > 0) {
+      const firstPref = await Language.findOne({ _id: { $in: userContentLangIds }, isActive: true }).select('code englishName').lean();
+      if (firstPref) targetLang = firstPref;
+    }
+    if (!targetLang && content.primaryLanguage) {
+      targetLang = resolveLanguageEntry(content.primaryLanguage);
+    }
+
+    const localizedContent = { ...content };
+    if (targetLang && Array.isArray(content.localizations)) {
+      const matchedLoc = content.localizations.find(
+        (loc) => loc.language?.toLowerCase() === targetLang.code?.toLowerCase()
+      );
+      if (matchedLoc) {
+        if (matchedLoc.title) localizedContent.title = matchedLoc.title;
+        if (matchedLoc.description) localizedContent.description = matchedLoc.description;
+        if (matchedLoc.posterUrl) {
+          localizedContent.posterUrl = matchedLoc.posterUrl;
+          localizedContent.thumbnailUrl = matchedLoc.posterUrl;
+        }
+        if (matchedLoc.bannerUrl) localizedContent.bannerUrl = matchedLoc.bannerUrl;
       }
     }
 
@@ -177,16 +223,23 @@ export async function GET(request, { params }) {
     }
 
     if (content.type !== 'series') {
-      const playback = content.type === 'movie'
+      let playback = content.type === 'movie'
         ? await publishedMovieLanguages(content, content.pricing === 'free' || isUserPremium)
         : null;
+      if (!playback && process.env.NODE_ENV !== 'production' && process.env.HOME_DEMO_CONTENT === 'true' && content.seedBatch === 'tvk-home-demo-v2') {
+        playback = (content.language || []).map(language => ({
+          language,
+          videoFiles: [{ quality: '720p', videoUrl: content.videoUrl, duration: content.duration }],
+          subtitles: [],
+        }));
+      }
       const recommendations = content.type === 'movie'
         ? await recommendationCards([content.movieIds], 'movie', resolveUrl)
         : new Map();
       return Response.json({
         success: true,
         content: {
-          ...cleanContent(content),
+          ...cleanContent(localizedContent),
           ...(playback ? { playback } : {}),
           ...(content.type === 'movie' ? {
             moreLikeThis: (content.movieIds ?? []).map((id) => recommendations.get(String(id))).filter(Boolean),
@@ -290,16 +343,31 @@ export async function GET(request, { params }) {
           .sort((a, b) => Number(a.episodeNumber || 0) - Number(b.episodeNumber || 0))
           .map((ep) => {
             const isAccessible = Boolean(ep.isFree) || Boolean(isUserPremium);
+            const serializedLangs = serializeEpisodeLanguages(ep, isAccessible);
+            let matchedEpLang = null;
+            if (targetLang) {
+              const idx = serializedLangs.findIndex(
+                (l) => l.language?.toLowerCase() === targetLang.englishName?.toLowerCase()
+                  || l.language?.toLowerCase() === targetLang.code?.toLowerCase()
+              );
+              if (idx >= 0) {
+                matchedEpLang = serializedLangs[idx];
+                if (idx > 0) {
+                  serializedLangs.splice(idx, 1);
+                  serializedLangs.unshift(matchedEpLang);
+                }
+              }
+            }
             const epObj = {
               id: ep._id.toString(),
               episodeNumber: ep.episodeNumber,
-              title: ep.title || '',
-              description: ep.description || '',
-              thumbnailUrl: resolveUrl(ep.thumbnailUrl) || null,
+              title: matchedEpLang?.title || ep.title || '',
+              description: matchedEpLang?.description || ep.description || '',
+              thumbnailUrl: matchedEpLang?.thumbnailUrl || resolveUrl(ep.thumbnailUrl) || null,
               duration: resolveEpisodeDuration(ep),
               isFree: Boolean(ep.isFree) || Boolean(isUserPremium),
               isDownloadable: Boolean(ep.isDownloadable),
-              languages: serializeEpisodeLanguages(ep, isAccessible),
+              languages: serializedLangs,
             };
 
             return epObj;
@@ -343,7 +411,7 @@ export async function GET(request, { params }) {
     return Response.json({
       success: true,
       content: {
-        ...cleanContent(content),
+        ...cleanContent(localizedContent),
         cast,
         totalSeasons: activeSeasons.length,
         isAdded,

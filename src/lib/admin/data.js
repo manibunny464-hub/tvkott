@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import presentationDefaults from '@/lib/mobile-presentation.json';
 import dbConnect from '@/lib/db';
 import AdminSetting from '@/models/AdminSetting';
 import Content from '@/models/Content';
@@ -128,6 +129,39 @@ export async function getMasterSettings() {
   return serialized;
 }
 
+function publicUiUrl(value) {
+  if (!value) return '';
+  const url = new URL(String(value));
+  if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) throw new Error('Use an HTTP(S) URL without credentials.');
+  return url.href;
+}
+function validateUiTranslations(value = {}) {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || JSON.stringify(value).length > 1000000) throw new Error('Invalid translations.');
+  for (const [language, rows] of Object.entries(value)) {
+    if (!/^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/.test(language) || !rows || typeof rows !== 'object' || Array.isArray(rows)) throw new Error('Invalid language dictionary.');
+    for (const [key, text] of Object.entries(rows)) if (key.length > 1500 || typeof text !== 'string' || text.length > 3000) throw new Error('Invalid translated text.');
+  }
+  return value;
+}
+export function validateMobilePresentation(value = {}) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid mobile presentation.');
+  const p = { ...presentationDefaults, ...value };
+  const sources = new Set(['continueWatching', 'trending', 'series', 'movies', 'blockbusters', 'forYou']);
+  if (!Array.isArray(p.homeSections) || p.homeSections.length > 6) throw new Error('Use up to six Home rows.');
+  const ids = new Set(), seenSources = new Set();
+  for (const row of p.homeSections) {
+    if (!row || !sources.has(row.source) || typeof row.id !== 'string' || !/^[a-zA-Z0-9_-]{1,40}$/.test(row.id) || typeof row.title !== 'string' || !row.title.trim() || row.title.length > 100 || ids.has(row.id) || seenSources.has(row.source)) throw new Error('Invalid or duplicate Home row.');
+    ids.add(row.id); seenSources.add(row.source);
+  }
+  if (!Array.isArray(p.countryCodes) || p.countryCodes.length !== 1 || p.countryCodes[0] !== '+91') throw new Error('The current login service supports +91 only.');
+  if (!Number.isInteger(p.otpResendSeconds) || p.otpResendSeconds < 30 || p.otpResendSeconds > 300) throw new Error('OTP resend delay must be 30–300 seconds.');
+  if (typeof p.premiumCancellationText !== 'string' || p.premiumCancellationText.length > 300) throw new Error('Invalid subscription message.');
+  if (!Array.isArray(p.premiumSecurityFeatures) || p.premiumSecurityFeatures.length > 3 || p.premiumSecurityFeatures.some(x => !x || !['lock', 'privacy', 'support', 'verified'].includes(x.icon) || typeof x.label !== 'string' || !x.label.trim() || x.label.length > 100)) throw new Error('Use up to three short security labels.');
+  if (p.premiumImageUrl && !(typeof p.premiumImageUrl === 'string' && /^\/(?!\/)/.test(p.premiumImageUrl))) p.premiumImageUrl = publicUiUrl(p.premiumImageUrl);
+  if (!p.genreIcons || typeof p.genreIcons !== 'object' || Array.isArray(p.genreIcons) || Object.keys(p.genreIcons).length > 200 || Object.entries(p.genreIcons).some(([key, icon]) => !/^[a-z0-9-]{1,80}$/.test(key) || !['movie', 'drama', 'heart', 'bolt', 'smile', 'horror', 'action'].includes(icon))) throw new Error('Invalid genre icons.');
+  return Object.fromEntries(Object.keys(presentationDefaults).map(key => [key, p[key]]));
+}
+
 export function sanitizeSettingsPayload(payload) {
   const isHex = (value) =>
     typeof value === 'string' && /^#[0-9a-fA-F]{6}$/.test(value);
@@ -185,6 +219,13 @@ export function sanitizeSettingsPayload(payload) {
       smtpHost: payload.email?.smtpHost || '',
       smtpPort: Number(payload.email?.smtpPort || 587),
     },
+    ...(payload.mobileUi === undefined ? {} : { mobileUi: {
+      checkoutName: String(payload.mobileUi.checkoutName || '').trim().slice(0, 120),
+      shareBaseUrl: publicUiUrl(payload.mobileUi.shareBaseUrl),
+      splashUrl: publicUiUrl(payload.mobileUi.splashUrl),
+      translations: validateUiTranslations(payload.mobileUi.translations),
+      presentation: validateMobilePresentation(payload.mobileUi.presentation),
+    }}),
     player: {
       enableSubtitles: payload.player?.enableSubtitles !== undefined
         ? Boolean(payload.player.enableSubtitles)

@@ -5116,9 +5116,13 @@ function NotificationsView({ data, loading, refresh, notify }) {
 function SettingsView({ settings, setSettings, notify, master = false }) {
   const [form, setForm] = useState(settings || {});
   const [saving, setSaving] = useState(false);
+  const [mobilePresentation, setMobilePresentation] = useState(JSON.stringify(settings?.mobileUi?.presentation || {}, null, 2));
+  const [mobileCopy, setMobileCopy] = useState(JSON.stringify(settings?.mobileUi?.translations || {}, null, 2));
 
   useEffect(() => {
     setForm(settings || {});
+    setMobileCopy(JSON.stringify(settings?.mobileUi?.translations || {}, null, 2));
+    setMobilePresentation(JSON.stringify(settings?.mobileUi?.presentation || {}, null, 2));
   }, [settings]);
 
   function update(path, value) {
@@ -5144,7 +5148,7 @@ function SettingsView({ settings, setSettings, notify, master = false }) {
       const response = await fetch("/api/admin/settings", {
         method: "PUT",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify(form),
+        body: JSON.stringify({ ...form, mobileUi: { ...form.mobileUi, translations: JSON.parse(mobileCopy), presentation: JSON.parse(mobilePresentation) } }),
       });
       const result = await readJsonResponse(response);
       if (!response.ok || !result.success)
@@ -5186,6 +5190,19 @@ function SettingsView({ settings, setSettings, notify, master = false }) {
       </div>
 
       <form onSubmit={handleSubmit} className="space-y-4">
+        <Card><CardHeader><CardTitle>Mobile app copy and links</CardTitle></CardHeader><CardContent className="grid gap-4 md:grid-cols-2">
+          <label>Checkout name<Input value={form.mobileUi?.checkoutName || ''} onChange={(e) => update('mobileUi.checkoutName', e.target.value)} /></label>
+          <label>Public share base URL<Input value={form.mobileUi?.shareBaseUrl || ''} placeholder="https://your-public-site.example" onChange={(e) => update('mobileUi.shareBaseUrl', e.target.value)} /></label>
+          <label>Splash image URL<Input value={form.mobileUi?.splashUrl || ''} onChange={(e) => update('mobileUi.splashUrl', e.target.value)} /></label>
+          <label className="md:col-span-2">Mobile content and behavior (JSON)
+            <textarea className="mt-2 min-h-48 w-full rounded border p-3 font-mono text-sm" value={mobilePresentation} onChange={(e) => setMobilePresentation(e.target.value)} spellCheck={false} />
+            <span className="text-xs">Edit Home row titles/order, premium image and messages, genre icons, and OTP resend delay (30–300 seconds). Login currently supports +91 only. Genre images and colors are managed in Categories.</span>
+          </label>
+          <label className="md:col-span-2">Language dictionaries (JSON: language code, English source, translated text)
+            <textarea className="mt-2 min-h-48 w-full rounded border p-3 font-mono text-sm" value={mobileCopy} onChange={(e) => setMobileCopy(e.target.value)} spellCheck={false} />
+            <span className="text-xs">English fallback is retained when a translation is missing. Use placeholders such as Episode &#123;number&#125;. Existing app colours and spacing are preserved.</span>
+          </label>
+        </CardContent></Card>
         <Card>
           <CardHeader>
             <CardTitle>Branding</CardTitle>
@@ -7688,6 +7705,7 @@ function MovieEditor({ editing, media, subtitles, onSaved, notify, canEdit }) {
     genres: "",
     language: "",
     pricing: "free",
+    isDownloadable: false,
     isTrending: false,
     isBlockbuster: false,
     isFeatured: false,
@@ -7711,6 +7729,7 @@ function MovieEditor({ editing, media, subtitles, onSaved, notify, canEdit }) {
           ? editing.language.join(", ")
           : "",
         pricing: editing.pricing || "free",
+        isDownloadable: Boolean(editing.isDownloadable),
         isTrending: editing.isTrending || false,
         isBlockbuster: editing.isBlockbuster || false,
         isFeatured: editing.isFeatured || false,
@@ -7724,6 +7743,7 @@ function MovieEditor({ editing, media, subtitles, onSaved, notify, canEdit }) {
         genres: "",
         language: "",
         pricing: "free",
+    isDownloadable: false,
         isTrending: false,
         isBlockbuster: false,
         isFeatured: false,
@@ -7872,6 +7892,7 @@ function MovieEditor({ editing, media, subtitles, onSaved, notify, canEdit }) {
                   className="cursor-default bg-[var(--admin-soft)] text-[var(--admin-muted)]"
                 />
               </div>
+              <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.isDownloadable} onChange={(e) => setForm({ ...form, isDownloadable: e.target.checked })} />Allow offline downloads</label>
               <MultiSelectField label="Genres" placeholder="Select genres" options={genreOptions} selected={form.genres}
                 onChange={(values) => setForm({ ...form, genres: values.join(", ") })} disabled={submitting} />
               <div>

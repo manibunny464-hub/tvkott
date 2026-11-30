@@ -80,6 +80,13 @@ const AdminSettingSchema = new mongoose.Schema(
       smtpHost: { type: String, default: '' },
       smtpPort: { type: Number, default: 587 },
     },
+    mobileUi: {
+      presentation: { type: mongoose.Schema.Types.Mixed, default: () => ({}) },
+      checkoutName: { type: String, default: '' },
+      shareBaseUrl: { type: String, default: '' },
+      splashUrl: { type: String, default: '' },
+      translations: { type: mongoose.Schema.Types.Mixed, default: () => ({}) },
+    },
     player: {
       enableSubtitles: { type: Boolean, default: true },
     },
