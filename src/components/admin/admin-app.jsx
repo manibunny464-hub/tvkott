@@ -36,6 +36,7 @@ import {
   Loader2,
   LogOut,
   Menu,
+  MessageSquare,
   Moon,
   MoreHorizontal,
   Palette,
@@ -113,6 +114,9 @@ import { Input, Select, Textarea } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import SubscribersView from "./SubscribersView";
 import TransactionsView from "./TransactionsView";
+import IssuesView from "./IssuesView";
+import SupportChatView from "./SupportChatView";
+import RichTextEditor from "./RichTextEditor";
 import MovieAssetWorkspace from "./movie-quality-uploads";
 import VideoUploadProgress from "./video-upload-progress";
 import SeriesPreview from "./series-preview";
@@ -244,6 +248,20 @@ const navItems = [
     permission: "notifications",
   },
   {
+    href: "/admin/issues",
+    view: "issues",
+    label: "Issues",
+    icon: AlertTriangle,
+    permission: "notifications",
+  },
+  {
+    href: "/admin/support",
+    view: "support",
+    label: "Support Chat",
+    icon: MessageSquare,
+    permission: "notifications",
+  },
+  {
     href: "/admin/cms",
     view: "cms",
     label: "CMS Pages",
@@ -285,6 +303,8 @@ const pageTitles = {
   revenue: "Revenue & Payments",
   transactions: "Transactions",
   notifications: "Notifications",
+  issues: "Reported Issues",
+  support: "Support Chat",
   settings: "Settings",
   "master-app-settings": "Master App Settings",
   movies: "Movies Library",
@@ -411,6 +431,10 @@ function getViewApiUrl(view, seriesId = null) {
       return "/api/admin/transactions";
     case "notifications":
       return "/api/admin/notifications";
+    case "issues":
+      return "/api/admin/issues";
+    case "support":
+      return "/api/admin/support";
     case "settings":
     case "master-app-settings":
       return "/api/admin/settings";
@@ -6045,6 +6069,22 @@ export default function AdminApp({
                 notify={notify}
               />
             ) : null}
+            {initialView === "issues" ? (
+              <IssuesView
+                data={data}
+                loading={loading}
+                refresh={refresh}
+                notify={notify}
+              />
+            ) : null}
+            {initialView === "support" ? (
+              <SupportChatView
+                data={data}
+                loading={loading}
+                refresh={refresh}
+                notify={notify}
+              />
+            ) : null}
             {initialView === "settings" ? (
               <SettingsView
                 key={settings?.updatedAt || settings?._id || "settings"}
@@ -7219,13 +7259,12 @@ function CmsView({ data, loading, refresh, notify }) {
                 <label className="text-xs font-bold uppercase tracking-wider text-[var(--admin-muted)]">
                   Content
                 </label>
-                <Textarea
-                  rows={12}
+                <RichTextEditor
                   value={privacyForm.content}
-                  onChange={(e) =>
-                    setPrivacyForm({ ...privacyForm, content: e.target.value })
+                  onChange={(html) =>
+                    setPrivacyForm({ ...privacyForm, content: html })
                   }
-                  required
+                  placeholder="Write Privacy Policy..."
                 />
               </div>
               <div className="flex justify-end">
@@ -7334,13 +7373,12 @@ function CmsView({ data, loading, refresh, notify }) {
                 <label className="text-xs font-bold uppercase tracking-wider text-[var(--admin-muted)]">
                   Content
                 </label>
-                <Textarea
-                  rows={12}
+                <RichTextEditor
                   value={aboutForm.content}
-                  onChange={(e) =>
-                    setAboutForm({ ...aboutForm, content: e.target.value })
+                  onChange={(html) =>
+                    setAboutForm({ ...aboutForm, content: html })
                   }
-                  required
+                  placeholder="Write About Us content..."
                 />
               </div>
               <div className="flex justify-end">
