@@ -3628,6 +3628,7 @@ function CategoriesView({ data, loading, refresh, notify }) {
   const [isOpen, setIsOpen] = useState(false);
   const [editing, setEditing] = useState(null);
   const [submitting, setSubmitting] = useState(false);
+  const [imageFile, setImageFile] = useState(null);
   const [form, setForm] = useState({
     name: "",
     slug: "",
@@ -3640,6 +3641,7 @@ function CategoriesView({ data, loading, refresh, notify }) {
   });
 
   useEffect(() => {
+    setImageFile(null);
     if (editing) {
       setForm({
         name: editing.name || "",
@@ -3675,23 +3677,21 @@ function CategoriesView({ data, loading, refresh, notify }) {
     setSubmitting(true);
 
     try {
-      const payload = {
-        name: form.name,
-        slug: form.slug,
-        description: form.description,
-        imageUrl: form.imageUrl,
-        borderColor: form.borderColor,
-        displayOrder: Number(form.displayOrder || 0),
-        isFeatured: form.isFeatured,
-        isActive: form.isActive,
-      };
+      const fd = new FormData();
+      if (editing) fd.append("id", editing.id || editing._id);
+      fd.append("name", form.name);
+      fd.append("slug", form.slug);
+      fd.append("description", form.description);
+      fd.append("imageUrl", form.imageUrl || "");
+      fd.append("borderColor", form.borderColor);
+      fd.append("displayOrder", String(Number(form.displayOrder || 0)));
+      fd.append("isFeatured", String(Boolean(form.isFeatured)));
+      fd.append("isActive", String(Boolean(form.isActive)));
+      if (imageFile) fd.append("imageFile", imageFile);
 
       const response = await fetch("/api/admin/categories", {
         method: editing ? "PUT" : "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(
-          editing ? { ...payload, id: editing.id || editing._id } : payload,
-        ),
+        body: fd,
       });
       const result = await readJsonResponse(response);
       if (!response.ok || !result.success)
@@ -3789,17 +3789,19 @@ function CategoriesView({ data, loading, refresh, notify }) {
               </div>
 
               <div className="grid gap-4 sm:grid-cols-2">
-                <div className="space-y-1.5">
-                  <label className="text-xs font-bold uppercase tracking-wider text-[var(--admin-muted)]">
-                    Cover / Header Image URL
-                  </label>
-                  <UrlFieldUploader
-                    value={form.imageUrl}
-                    onChange={(url) => setForm({ ...form, imageUrl: url })}
-                    placeholder="Category image URL"
-                    aspectRatio="16 / 9"
-                  />
-                </div>
+                <ImageUploadField
+                  label="Cover / Header Image"
+                  currentUrl={form.imageUrl}
+                  file={imageFile}
+                  onFileChange={(file) => setImageFile(file)}
+                  onClear={() => {
+                    setImageFile(null);
+                    setForm((prev) => ({ ...prev, imageUrl: "" }));
+                  }}
+                  aspectRatio="16 / 9"
+                  hintKey="banner"
+                  disabled={submitting}
+                />
                 <div className="space-y-3">
                   <div className="space-y-1.5">
                     <label className="text-xs font-bold uppercase tracking-wider text-[var(--admin-muted)]">

@@ -1,5 +1,7 @@
+import { readBody, toBoolean } from '@/lib/admin/api';
 import { requireAdmin } from '@/lib/admin/auth';
 import { serialize } from '@/lib/admin/data';
+import { uploadFormFile } from '@/lib/admin/media';
 import dbConnect from '@/lib/db';
 import Content from '@/models/Content';
 import Genre from '@/models/Genre';
@@ -43,17 +45,18 @@ export async function POST(request) {
   const { error } = await requireAdmin(request, ['super_admin', 'editor']);
   if (error) return error;
 
-  const body = await request.json();
+  const { data, formData } = await readBody(request);
+  const uploaded = await uploadFormFile(formData?.get('imageFile'), 'posters');
   await dbConnect();
   const genre = await Genre.create({
-    name: body.name,
-    slug: body.slug || slugify(body.name),
-    description: body.description || '',
-    imageUrl: body.imageUrl || '',
-    borderColor: body.borderColor || '#06b6d4',
-    isFeatured: Boolean(body.isFeatured),
-    displayOrder: Number(body.displayOrder || 0),
-    isActive: body.isActive ?? true,
+    name: data.name,
+    slug: data.slug || slugify(data.name),
+    description: data.description || '',
+    imageUrl: uploaded.url || data.imageUrl || '',
+    borderColor: data.borderColor || '#06b6d4',
+    isFeatured: toBoolean(data.isFeatured, false),
+    displayOrder: Number(data.displayOrder || 0),
+    isActive: toBoolean(data.isActive, true),
   });
 
   return Response.json({ success: true, category: genre });
@@ -63,30 +66,31 @@ export async function PUT(request) {
   const { error } = await requireAdmin(request, ['super_admin', 'editor']);
   if (error) return error;
 
-  const body = await request.json();
+  const { data, formData } = await readBody(request);
   await dbConnect();
 
-  if (body.action === 'reorder') {
+  if (data.action === 'reorder') {
     await Promise.all(
-      (body.items || []).map((item, index) =>
+      (data.items || []).map((item, index) =>
         Genre.findByIdAndUpdate(item.id, { $set: { displayOrder: index + 1 } })
       )
     );
     return Response.json({ success: true, categories: await listCategories() });
   }
 
+  const uploaded = await uploadFormFile(formData?.get('imageFile'), 'posters');
   const genre = await Genre.findByIdAndUpdate(
-    body.id,
+    data.id,
     {
       $set: {
-        name: body.name,
-        slug: body.slug || slugify(body.name),
-        description: body.description || '',
-        imageUrl: body.imageUrl || '',
-        borderColor: body.borderColor || '#06b6d4',
-        isFeatured: Boolean(body.isFeatured),
-        displayOrder: Number(body.displayOrder || 0),
-        isActive: body.isActive ?? true,
+        name: data.name,
+        slug: data.slug || slugify(data.name),
+        description: data.description || '',
+        imageUrl: uploaded.url || data.imageUrl || '',
+        borderColor: data.borderColor || '#06b6d4',
+        isFeatured: toBoolean(data.isFeatured, false),
+        displayOrder: Number(data.displayOrder || 0),
+        isActive: toBoolean(data.isActive, true),
       },
     },
     { returnDocument: 'after', runValidators: true }
