@@ -5775,6 +5775,10 @@ export default function AdminApp({
       url = `/api/admin/transactions?${params.toString()}`;
     } else if (initialView === "notifications") {
       url = "/api/admin/notifications";
+    } else if (initialView === "issues") {
+      url = "/api/admin/issues";
+    } else if (initialView === "support") {
+      url = "/api/admin/support";
     } else if (
       initialView === "settings" ||
       initialView === "master-app-settings"
