@@ -37,7 +37,6 @@ import {
   LogOut,
   Menu,
   MessageSquare,
-  Moon,
   MoreHorizontal,
   Palette,
   Pencil,
@@ -50,7 +49,6 @@ import {
   Shield,
   Smartphone,
   Sparkles,
-  Sun,
   Trash2,
   Tv,
   UploadCloud,
@@ -1693,8 +1691,6 @@ function MobileNav({ activeView, onNavigate, admin }) {
 function Header({
   title,
   admin,
-  darkMode,
-  setDarkMode,
   globalSearch,
   setGlobalSearch,
   setMobileMenuOpen,
@@ -1830,16 +1826,6 @@ function Header({
               aria-label="Global search"
             />
           </label>
-          <Button
-            type="button"
-            variant="outline"
-            size="icon"
-            className="h-9 w-9"
-            onClick={() => setDarkMode((value) => !value)}
-            aria-label={darkMode ? "Switch to light theme" : "Switch to dark theme"}
-          >
-            {darkMode ? <Sun size={17} /> : <Moon size={17} />}
-          </Button>
           <Button
             type="button"
             variant="outline"
@@ -5553,7 +5539,7 @@ export default function AdminApp({
     (initialView !== "movie-editor" || Boolean(movieId));
   const [admin] = useState(initialAdmin);
   const [settings, setSettings] = useState(initialSettings);
-  const [darkMode, setDarkMode] = useState(true);
+  const [darkMode] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [data, setData] = useState(
@@ -5930,8 +5916,6 @@ export default function AdminApp({
         <Header
           title={title}
           admin={admin}
-          darkMode={darkMode}
-          setDarkMode={setDarkMode}
           globalSearch={globalSearch}
           setGlobalSearch={handleGlobalSearch}
           setMobileMenuOpen={setMobileMenuOpen}

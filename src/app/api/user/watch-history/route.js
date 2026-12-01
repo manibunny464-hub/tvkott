@@ -191,3 +191,46 @@ export async function POST(request) {
     );
   }
 }
+
+export async function DELETE(request) {
+  const { success, user, message } = await requireAuth(request);
+  if (!success) {
+    return Response.json({ success: false, message }, { status: 401 });
+  }
+
+  try {
+    const { searchParams } = new URL(request.url);
+    let contentId = searchParams.get('contentId');
+    if (!contentId) {
+      try {
+        const body = await request.json();
+        contentId = body?.contentId;
+      } catch {
+        /* Optional JSON body */
+      }
+    }
+
+    await dbConnect();
+    if (contentId) {
+      const pullMatch = mongoose.Types.ObjectId.isValid(contentId)
+        ? { $in: [contentId, new mongoose.Types.ObjectId(contentId)] }
+        : contentId;
+      await User.updateOne(
+        { _id: user.userId },
+        { $pull: { watchHistory: { contentId: pullMatch } } }
+      );
+    } else {
+      await User.updateOne(
+        { _id: user.userId },
+        { $set: { watchHistory: [] } }
+      );
+    }
+
+    return Response.json({ success: true });
+  } catch (err) {
+    return Response.json(
+      { success: false, message: 'Failed to clear watch history' },
+      { status: 500 }
+    );
+  }
+}
