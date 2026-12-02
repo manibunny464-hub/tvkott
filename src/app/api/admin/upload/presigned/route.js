@@ -52,7 +52,8 @@ export async function POST(request) {
 
     const cleanFilename = filename.replace(/[^a-zA-Z0-9.-]/g, '_').slice(0, folder === 'artists' ? 200 : undefined);
     const prefix = folder === 'artists' ? 'posters/artists' : folder;
-    const key = `${prefix}/${folder === 'trailers' || folder === 'artists' ? randomUUID() : Date.now()}-${cleanFilename}`;
+    const uniqueName = ['trailers', 'artists', 'episodes'].includes(folder);
+    const key = `${prefix}/${uniqueName ? randomUUID() : Date.now()}-${cleanFilename}`;
 
     const command = new PutObjectCommand({
       Bucket: bucketName,

@@ -38,7 +38,7 @@ export async function POST(request) {
     }
 
     const cleanFilename = filename.replace(/[^a-zA-Z0-9.-]/g, '_');
-    const key = `${folder}/${folder === "trailers" ? randomUUID() : Date.now()}-${cleanFilename}`;
+    const key = `${folder}/${['trailers', 'episodes'].includes(folder) ? randomUUID() : Date.now()}-${cleanFilename}`;
 
     const command = new CreateMultipartUploadCommand({
       Bucket: bucketName,

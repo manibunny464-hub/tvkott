@@ -1,7 +1,11 @@
+import { after } from 'next/server';
 import { requireAdmin } from '@/lib/admin/auth';
 import { readBody, softDeletePatch, toBoolean } from '@/lib/admin/api';
 import { uploadFormFile } from '@/lib/admin/media';
 import { initialEpisodeUploadFields } from '@/lib/admin/transcoding';
+import { getMasterSettings } from '@/lib/admin/data';
+import { episodeVideoStorage } from '@/lib/admin/episode-video-keys';
+import { EpisodeVideoUnavailable, processEpisodeVideoCleanup, queueUnlinkedEpisodeVideos } from '@/lib/admin/episode-video-cleanup';
 import dbConnect from '@/lib/db';
 import Episode from '@/models/Episode';
 
@@ -53,7 +57,7 @@ export async function PUT(request, { params }) {
       });
     }
 
-    await dbConnect();
+    const database = await dbConnect();
     const duplicate = await Episode.findOne({
       _id: { $ne: epId },
       seriesId: id,
@@ -120,11 +124,26 @@ export async function PUT(request, { params }) {
       };
     }
 
-    const episode = await Episode.findOneAndUpdate(
-      { _id: epId, seriesId: id, seasonId, isDeleted: { $ne: true } },
-      { $set: setFields },
-      { returnDocument: 'after', runValidators: true }
-    );
+    const query = { _id: epId, seriesId: id, seasonId, isDeleted: { $ne: true } };
+    let episode;
+    if (setFields.languages !== undefined) {
+      const settings = await getMasterSettings();
+      const storage = episodeVideoStorage(settings?.storage);
+      const result = await database.connection.transaction(async (session) => {
+        const before = await Episode.findOne(query).session(session).lean();
+        if (!before) return { episode: null, queued: [] };
+        const updated = await Episode.findOneAndUpdate(query, { $set: setFields }, {
+          session, returnDocument: 'after', runValidators: true,
+        });
+        const queued = await queueUnlinkedEpisodeVideos(before, updated, storage, session);
+        return { episode: updated, queued };
+      });
+      episode = result.episode;
+      if (result.queued.length) after(() => processEpisodeVideoCleanup(result.queued)
+        .catch((error) => console.error('[episode-video-cleanup]', error.name)));
+    } else {
+      episode = await Episode.findOneAndUpdate(query, { $set: setFields }, { returnDocument: 'after', runValidators: true });
+    }
 
     if (!episode) return Response.json({ success: false, message: 'Episode not found' }, { status: 404 });
 
@@ -134,6 +153,7 @@ export async function PUT(request, { params }) {
 
     return Response.json({ success: true, episode });
   } catch (error) {
+    if (error instanceof EpisodeVideoUnavailable) return validationResponse(error.message, {}, 409);
     console.error('[admin/episodes] PUT error:', error);
     return Response.json(
       { success: false, message: error.message || 'Failed to update episode' },
