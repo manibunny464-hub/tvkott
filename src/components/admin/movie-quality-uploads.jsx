@@ -7,8 +7,25 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Clock, UploadCloud, Zap } from "lucide-react";
 import VideoUploadProgress from "./video-upload-progress";
+import { createUploadStore, trackBackgroundUpload, uploadScope, useUploadField, useUploadStore } from "./background-uploads";
 
 const qualityOptions = ["360p", "480p", "720p", "1080p", "2160p"];
+const movieUploads = new Map();
+const emptyMovieUpload = { jobs: createUploadStore({}), entries: createUploadStore({}) };
+
+function movieUploadStore(movieId) {
+  if (typeof window === "undefined" || !movieId) return emptyMovieUpload;
+  if (!movieUploads.has(movieId)) {
+    movieUploads.set(movieId, { jobs: createUploadStore({}), entries: createUploadStore({}) });
+  }
+  return movieUploads.get(movieId);
+}
+
+export function useMovieUploadEntries(movieId, entries) {
+  const changes = Object.values(useUploadStore(movieUploadStore(movieId).entries));
+  return [...entries.filter((entry) => !changes.some(({ language, quality }) =>
+    entry.language === language && entry.quality === quality)), ...changes];
+}
 
 async function fingerprint(file) {
   const block = 64 * 1024;
@@ -50,128 +67,126 @@ function MovieQualityUploads({ entries, ...props }) {
   </section>;
 }
 
-function MovieQualityRow({ movieId, language, quality, current, onChange, readDuration, disabled, onPreview }) {
-  const [file, setFile] = useState(null);
-  const [busy, setBusy] = useState(false);
-  const [status, setStatus] = useState("");
-  const [error, setError] = useState("");
-  const [progress, setProgress] = useState(null);
+function MovieQualityRow({ movieId, language, quality, current, readDuration, disabled, onPreview }) {
+  const { jobs: store, entries } = movieUploadStore(movieId);
+  const slot = JSON.stringify([language, quality]);
+  const { file, busy, status, error, progress, controller } = useUploadStore(store)[slot] || {};
   const [dragging, setDragging] = useState(false);
-  const controllerRef = useRef(null);
-  const cancelRequested = useRef(false);
   const inputRef = useRef(null);
   const checking = status === "Verifying uploaded video…";
   const displayQuality = quality === "2160p" ? "4K" : quality;
-  const selected = file || current?.pending || current?.asset;
+  const selected = file || current?.pending;
+  const previousStatus = useRef(status);
 
-  useEffect(() => () => controllerRef.current?.abort(), []);
+  useEffect(() => {
+      if (previousStatus.current === "Verifying uploaded video…" && status === "Uploaded") {
+      onPreview({ language, quality });
+    }
+    previousStatus.current = status;
+  }, [status, onPreview, language, quality]);
+
+  function update(fields) {
+    store.set((all) => ({ ...all, [slot]: { ...all[slot], ...fields } }));
+  }
+
+  function updateEntry(asset, pending) {
+    entries.set((all) => ({ ...all, [slot]: { language, quality, asset, pending } }));
+  }
 
   function request(action, quality, body = {}, signal) {
     return mediaRequest(movieId, action, { ...body, language, quality }, signal);
   }
 
   async function upload(file) {
-    if (!file || disabled || controllerRef.current) return;
+    if (!file || disabled || store.getSnapshot()[slot]?.busy) return;
     const controller = new AbortController();
-    controllerRef.current = controller;
     const signal = controller.signal;
-    setFile(file);
-    setBusy(true);
-    setError("");
-    setProgress(null);
-    setStatus("Checking video…");
-    let startedUpload = Boolean(current?.pending);
-    try {
-      const contentType = videoContentType(file.name, file.type);
-      if (!contentType || !file.size) throw new Error("Choose a valid video file.");
-      const [detectedDuration, identity] = await Promise.all([readDuration(file).catch(() => 0), fingerprint(file)]);
-      const duration = Number.isSafeInteger(detectedDuration) && detectedDuration > 0 ? detectedDuration : 0;
-      signal.throwIfAborted();
-      const { partSize, completedParts } = await request("start", quality, {
-        name: file.name, size: file.size, contentType, duration, fingerprint: identity,
-      });
-      startedUpload = true;
-      onChange({ language, quality, asset: current?.asset ?? null, pending: { name: file.name, size: file.size } });
-      signal.throwIfAborted();
-      const parts = Array.from({ length: Math.ceil(file.size / partSize) }, (_, index) => index + 1);
-      const sizeOf = (part) => Math.min(partSize, file.size - (part - 1) * partSize);
-      const remaining = parts.filter((part) => !completedParts.includes(part));
-      const initialBytes = completedParts.reduce((total, part) => total + sizeOf(part), 0);
-      let uploaded = initialBytes;
-      let cursor = 0;
-      const started = performance.now();
-      const inFlight = new Map();
-      function report() {
-        const bytes = uploaded + [...inFlight.values()].reduce((total, value) => total + value, 0);
-        const speed = Math.max(0, (bytes - initialBytes) / Math.max((performance.now() - started) / 1000, 0.1));
-        setProgress({
-          percent: Math.min(99, Math.floor(bytes * 100 / file.size)),
-          speed, eta: speed > 0 ? Math.ceil((file.size - bytes) / speed) : null,
+    update({ file, controller, cancelRequested: false, busy: true, error: "", progress: null, status: "Checking video…" });
+    await trackBackgroundUpload(async () => {
+      let startedUpload = Boolean(current?.pending);
+      try {
+        const contentType = videoContentType(file.name, file.type);
+        if (!contentType || !file.size) throw new Error("Choose a valid video file.");
+        const [detectedDuration, identity] = await Promise.all([readDuration(file).catch(() => 0), fingerprint(file)]);
+        const duration = Number.isSafeInteger(detectedDuration) && detectedDuration > 0 ? detectedDuration : 0;
+        signal.throwIfAborted();
+        const { partSize, completedParts } = await request("start", quality, {
+          name: file.name, size: file.size, contentType, duration, fingerprint: identity,
         });
-      }
-      report();
-      setStatus("Uploading…");
-      async function sendParts() {
-        while (cursor < remaining.length) {
-          const partNumber = remaining[cursor++];
-          signal.throwIfAborted();
-          const offset = (partNumber - 1) * partSize;
-          const { url } = await request("sign", quality, { partNumber }, signal);
-          await uploadPart(url, file.slice(offset, offset + sizeOf(partNumber)), signal, (bytes) => {
-            inFlight.set(partNumber, bytes);
-            report();
-          });
-          inFlight.delete(partNumber);
-          uploaded += sizeOf(partNumber);
-          report();
+        startedUpload = true;
+        updateEntry(current?.asset ?? null, { name: file.name, size: file.size });
+        signal.throwIfAborted();
+        const parts = Array.from({ length: Math.ceil(file.size / partSize) }, (_, index) => index + 1);
+        const sizeOf = (part) => Math.min(partSize, file.size - (part - 1) * partSize);
+        const remaining = parts.filter((part) => !completedParts.includes(part));
+        const initialBytes = completedParts.reduce((total, part) => total + sizeOf(part), 0);
+        let uploaded = initialBytes;
+        let cursor = 0;
+        const started = performance.now();
+        const inFlight = new Map();
+        function report() {
+          const bytes = uploaded + [...inFlight.values()].reduce((total, value) => total + value, 0);
+          const speed = Math.max(0, (bytes - initialBytes) / Math.max((performance.now() - started) / 1000, 0.1));
+          update({ progress: {
+            percent: Math.min(99, Math.floor(bytes * 100 / file.size)),
+            speed, eta: speed > 0 ? Math.ceil((file.size - bytes) / speed) : null,
+          } });
         }
+        report();
+        update({ status: "Uploading…" });
+        async function sendParts() {
+          while (cursor < remaining.length) {
+            const partNumber = remaining[cursor++];
+            signal.throwIfAborted();
+            const offset = (partNumber - 1) * partSize;
+            const { url } = await request("sign", quality, { partNumber }, signal);
+            await uploadPart(url, file.slice(offset, offset + sizeOf(partNumber)), signal, (bytes) => {
+              inFlight.set(partNumber, bytes);
+              report();
+            });
+            inFlight.delete(partNumber);
+            uploaded += sizeOf(partNumber);
+            report();
+          }
+        }
+        await Promise.all(Array.from({ length: Math.min(3, remaining.length) }, sendParts));
+        update({ progress: { percent: 99, speed: 0, eta: null }, status: "Verifying uploaded video…" });
+        const { asset } = await request("complete", quality);
+        updateEntry(asset, null);
+        update({ file: null, progress: null, status: "Uploaded" });
+      } catch (error) {
+        if (signal.aborted) update({ status: "Upload paused." });
+        else {
+          controller.abort();
+          update({ error: error.message, status: "" });
+        }
+      } finally {
+        update({ controller: null });
+        if (store.getSnapshot()[slot]?.cancelRequested) {
+          update({ cancelRequested: false });
+          await cancel(startedUpload);
+        }
+        update({ busy: false });
       }
-      await Promise.all(Array.from({ length: Math.min(3, remaining.length) }, sendParts));
-      setProgress((current) => current && { ...current, percent: 99 });
-      setStatus("Verifying uploaded video…");
-      const { asset } = await request("complete", quality);
-      onChange({ language, quality, asset, pending: null });
-      setFile(null);
-      if (inputRef.current) inputRef.current.value = "";
-      setProgress((current) => current && { ...current, percent: 100 });
-      setStatus("Video saved.");
-      if (!signal.aborted) onPreview({ language, quality });
-    } catch (error) {
-      if (signal.aborted) setStatus("Upload paused.");
-      else {
-        controller.abort();
-        setError(error.message);
-        setStatus("");
-      }
-    } finally {
-      controllerRef.current = null;
-      if (cancelRequested.current) {
-        cancelRequested.current = false;
-        await cancel(startedUpload);
-      }
-      setBusy(false);
-    }
+    });
   }
 
   async function cancel(hasPending) {
-    setBusy(true);
-    setError("");
+    update({ busy: true, error: "" });
     try {
       if (hasPending) await request("cancel", quality);
-      onChange({ language, quality, asset: current?.asset ?? null, pending: null });
-      setFile(null);
-      setProgress(null);
-      setStatus("");
+      updateEntry(current?.asset ?? null, null);
+      update({ file: null, progress: null, status: "" });
     } catch (err) {
-      setError(err.message);
+      update({ error: err.message });
     } finally {
-      setBusy(false);
+      update({ busy: false });
     }
   }
 
   function selectFiles(files) {
     if (disabled || busy || !files?.length) return;
-    if (files.length > 1) { setError("Choose one video for this quality."); return; }
+    if (files.length > 1) { update({ error: "Choose one video for this quality." }); return; }
     upload(files[0]);
   }
 
@@ -180,29 +195,38 @@ function MovieQualityRow({ movieId, language, quality, current, onChange, readDu
     <div className="min-w-0 space-y-2">
       <input ref={inputRef} hidden type="file" accept={videoFileAccept} aria-label={`Select ${displayQuality} video`}
         onChange={(event) => { selectFiles(event.target.files); event.target.value = ""; }} />
+      {current?.asset && <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--admin-border)] px-3 py-2 text-sm">
+        <div className="min-w-0">
+          <span role="status" className="font-semibold text-emerald-700 dark:text-emerald-400">Uploaded</span>
+          <p className="break-words" title={current.asset.name}>{current.asset.name} · {(current.asset.size / 1048576).toFixed(1)} MB</p>
+        </div>
+        <Button type="button" size="sm" variant="outline" onClick={() => onPreview({ language, quality })}>Preview</Button>
+      </div>}
       {selected && <div className="space-y-2 rounded-lg border border-[var(--admin-border)] px-3 py-2 text-sm">
+        {current?.asset && <p className="text-xs font-semibold text-[var(--admin-muted)]">Replacement upload</p>}
         <div className="flex items-center gap-2">
           <span className="min-w-0 flex-1 truncate font-medium" title={selected.name}>{selected.name}</span>
           <span className="shrink-0 text-xs text-[var(--admin-muted)]">{(selected.size / 1048576).toFixed(1)} MB</span>
         </div>
-        {progress && progress.percent < 100 ? <>
+        {progress && progress.percent < 100 && !error ? <>
           <VideoUploadProgress percent={progress.percent} paused={!busy}
             label={busy ? (checking ? "Verifying video" : "Uploading") : "Paused"} />
           {busy && !checking && <div className="flex items-center gap-3 text-[10px] text-[var(--admin-muted)]">
             <span className="flex items-center gap-1"><Zap size={10} className="text-yellow-500" />{(progress.speed / 1048576).toFixed(1)} MiB/s</span>
             <span className="flex items-center gap-1"><Clock size={10} /> ETA: {progress.eta === null ? "—" : `${progress.eta}s`}</span>
           </div>}
-        </> : status && <p role="status" className="text-xs text-[var(--admin-primary)]">{status}</p>}
+        </> : !error && <p role="status" className="text-xs text-[var(--admin-primary)]">
+          {status || "Incomplete upload"}
+        </p>}
         <div className="flex flex-wrap gap-2">
-          {busy && !checking && controllerRef.current && <Button type="button" size="sm" variant="outline" onClick={() => controllerRef.current?.abort()}>Pause</Button>}
+          {busy && !checking && controller && <Button type="button" size="sm" variant="outline" onClick={() => controller.abort()}>Pause</Button>}
           {!busy && file && <Button type="button" size="sm" disabled={disabled} onClick={() => upload(file)}>Resume</Button>}
-          {(file || current?.pending) && !checking && <Button type="button" size="sm" variant="outline" disabled={disabled || (busy && !controllerRef.current)} onClick={() => {
-            if (controllerRef.current) {
-              cancelRequested.current = true;
-              controllerRef.current.abort();
+          {(file || current?.pending) && !checking && <Button type="button" size="sm" variant="outline" disabled={disabled || (busy && !controller)} onClick={() => {
+            if (controller) {
+              update({ cancelRequested: true });
+              controller.abort();
             } else cancel(Boolean(current?.pending));
           }}>Cancel</Button>}
-          {!busy && current?.asset && !current.pending && !file && <Button type="button" size="sm" variant="outline" onClick={() => onPreview({ language, quality })}>Preview</Button>}
         </div>
       </div>}
       {!busy && !file && <button type="button" disabled={disabled} onClick={() => inputRef.current?.click()}
@@ -344,35 +368,39 @@ export function MoviePreview({ movieId, entries, tracks, nameForLanguage, reques
 }
 
 function MovieSubtitleLibrary({ movieId, language, languages, tracks, onChange, disabled }) {
+  const scope = JSON.stringify(["movie-subtitle", movieId, language]);
   const [subtitleLanguage, setSubtitleLanguage] = useState("");
   const [file, setFile] = useState(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [status, setStatus] = useState("");
+  const [busy, setBusy] = useUploadField(scope, "busy", false);
+  const [error, setError] = useUploadField(scope, "error", "");
+  const [status, setStatus] = useUploadField(scope, "status", "");
   const input = useRef(null);
   const nameFor = (code) => languages.find((option) => option.code === code)?.englishName || code;
 
   async function change(action, track) {
+    if (uploadScope(scope).getSnapshot().busy) return;
     setBusy(true);
     setError("");
     setStatus("");
-    try {
-      if (action === "subtitle-save" && file.size > 524288) throw new Error("Subtitle files must be 512 KB or smaller.");
-      const data = action === "subtitle-save" ? {
-        language, subtitleLanguage, name: file.name, text: await file.text(),
-      } : { language, subtitleLanguage: track.subtitleLanguage };
-      const result = await mediaRequest(movieId, action, data);
-      onChange(data.subtitleLanguage, result.subtitle);
-      if (action === "subtitle-save") {
-        setStatus("Subtitle track saved.");
-        setFile(null);
-        if (input.current) input.current.value = "";
-      } else setStatus("Subtitle track removed.");
-    } catch (error) {
-      setError(error.message);
-    } finally {
-      setBusy(false);
-    }
+    await trackBackgroundUpload(async () => {
+      try {
+        if (action === "subtitle-save" && file.size > 524288) throw new Error("Subtitle files must be 512 KB or smaller.");
+        const data = action === "subtitle-save" ? {
+          language, subtitleLanguage, name: file.name, text: await file.text(),
+        } : { language, subtitleLanguage: track.subtitleLanguage };
+        const result = await mediaRequest(movieId, action, data);
+        onChange(data.subtitleLanguage, result.subtitle);
+        if (action === "subtitle-save") {
+          setStatus("Subtitle track saved.");
+          setFile(null);
+          if (input.current) input.current.value = "";
+        } else setStatus("Subtitle track removed.");
+      } catch (error) {
+        setError(error.message);
+      } finally {
+        setBusy(false);
+      }
+    });
   }
 
   return (
@@ -409,7 +437,7 @@ function MovieSubtitleLibrary({ movieId, language, languages, tracks, onChange, 
   );
 }
 
-export default function MovieAssetWorkspace({ movie, section, entries, tracks, languages, onChange, onTrackChange, readDuration, disabled, subtitlesEnabled: enabled, onSubtitleToggle, onPublish, onSaveDraft, onLanguageAvailability, publishing }) {
+export default function MovieAssetWorkspace({ movie, section, entries, tracks, languages, onTrackChange, readDuration, disabled, subtitlesEnabled: enabled, onSubtitleToggle, onPublish, onSaveDraft, onLanguageAvailability, publishing }) {
   const [toggleError, setToggleError] = useState("");
   const [savingToggle, setSavingToggle] = useState(false);
   const saved = movie.localizations || [];
@@ -480,7 +508,7 @@ export default function MovieAssetWorkspace({ movie, section, entries, tracks, l
         {!ready ? <p role="alert" className="tvk-validation text-sm">
           Save {nameForLanguage(current.language)} title, description, poster, and banner in Details before uploading.
         </p> : section === "video-assets" ? <MovieQualityUploads key={current.language} movieId={movie._id} language={current.language}
-          entries={entries.filter((row) => row.language === current.language)} onChange={onChange}
+          entries={entries.filter((row) => row.language === current.language)}
           onPreview={(row) => setPreviewRequest({ language: row.language, quality: row.quality })}
           readDuration={readDuration} disabled={disabled} /> : enabled ? (
           <MovieSubtitleLibrary key={current.language} movieId={movie._id} language={current.language} languages={languages}
