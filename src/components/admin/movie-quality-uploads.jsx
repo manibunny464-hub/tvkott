@@ -3,11 +3,13 @@
 import { isLocalizationReady } from "@/lib/localization-readiness";
 import { videoContentType, videoFileAccept } from "@/lib/admin/video-format";
 import { useEffect, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Clock, UploadCloud, Zap } from "lucide-react";
 import VideoUploadProgress from "./video-upload-progress";
-import { createUploadStore, trackBackgroundUpload, uploadScope, useUploadField, useUploadStore } from "./background-uploads";
+import { createUploadStore, findResumableUpload, setUploadActivity, trackBackgroundUpload, uploadScope, useUploadField, useUploadStore } from "./background-uploads";
+import { movieUploadLink } from "./upload-activity";
 
 const qualityOptions = ["360p", "480p", "720p", "1080p", "2160p"];
 const movieUploads = new Map();
@@ -52,7 +54,7 @@ function uploadPart(url, body, signal, onProgress) {
   });
 }
 
-function MovieQualityUploads({ entries, ...props }) {
+function MovieQualityUploads({ entries, highlightQuality, ...props }) {
   return <section aria-label="Video quality matrix" className="space-y-3">
     <h3 className="font-semibold">Video quality matrix</h3>
     <div className="overflow-hidden rounded-xl border border-[var(--admin-border)]">
@@ -60,23 +62,36 @@ function MovieQualityUploads({ entries, ...props }) {
         <span>Quality</span><span>Upload / File details</span>
       </div>
       <ul className="divide-y divide-[var(--admin-border)]">
-        {[...qualityOptions].reverse().map((quality) => <MovieQualityRow key={quality} quality={quality}
+        {[...qualityOptions].reverse().map((quality) => <MovieQualityRow key={quality} quality={quality} highlighted={highlightQuality === quality}
           current={entries.find((row) => row.quality === quality)} {...props} />)}
       </ul>
     </div>
   </section>;
 }
 
-function MovieQualityRow({ movieId, language, quality, current, readDuration, disabled, onPreview }) {
+function MovieQualityRow({ movieId, title, language, quality, current, readDuration, disabled, onPreview, highlighted, uploadFocus }) {
   const { jobs: store, entries } = movieUploadStore(movieId);
   const slot = JSON.stringify([language, quality]);
   const { file, busy, status, error, progress, controller } = useUploadStore(store)[slot] || {};
   const [dragging, setDragging] = useState(false);
   const inputRef = useRef(null);
+  const rowRef = useRef(null);
   const checking = status === "Verifying uploaded video…";
   const displayQuality = quality === "2160p" ? "4K" : quality;
+  const href = movieUploadLink(movieId, language, quality);
   const selected = file || current?.pending;
   const previousStatus = useRef(status);
+  const pendingName = current?.pending?.name;
+  useEffect(() => {
+    if (!pendingName || store.getSnapshot()[slot]?.activityId || findResumableUpload(href, pendingName)) return;
+    setUploadActivity(crypto.randomUUID(), {
+      group: `movie:${movieId}`, title, name: pendingName, detail: `${language} · ${displayQuality}`,
+      href, status: "interrupted",
+    });
+  }, [pendingName, href, store, slot, movieId, title, language, displayQuality]);
+  useEffect(() => {
+    if (highlighted) rowRef.current?.scrollIntoView({ block: "center" });
+  }, [highlighted, uploadFocus]);
 
   useEffect(() => {
       if (previousStatus.current === "Verifying uploaded video…" && status === "Uploaded") {
@@ -99,9 +114,16 @@ function MovieQualityRow({ movieId, language, quality, current, readDuration, di
 
   async function upload(file) {
     if (!file || disabled || store.getSnapshot()[slot]?.busy) return;
+    const previous = store.getSnapshot()[slot];
+    const activityId = previous?.file === file && previous.activityId ? previous.activityId
+      : findResumableUpload(href, file.name) || crypto.randomUUID();
     const controller = new AbortController();
     const signal = controller.signal;
-    update({ file, controller, cancelRequested: false, busy: true, error: "", progress: null, status: "Checking video…" });
+    update({ file, activityId, controller, cancelRequested: false, busy: true, error: "", progress: null, status: "Checking video…" });
+    setUploadActivity(activityId, {
+      group: `movie:${movieId}`, title, name: file.name, detail: `${language} · ${displayQuality}`,
+      href, status: "uploading", percent: 0, error: "",
+    }, { pause: () => requestPause(), resume: () => upload(file), retry: () => upload(file), cancel: () => requestCancel() });
     await trackBackgroundUpload(async () => {
       let startedUpload = Boolean(current?.pending);
       try {
@@ -131,6 +153,7 @@ function MovieQualityRow({ movieId, language, quality, current, readDuration, di
             percent: Math.min(99, Math.floor(bytes * 100 / file.size)),
             speed, eta: speed > 0 ? Math.ceil((file.size - bytes) / speed) : null,
           } });
+          setUploadActivity(activityId, { percent: Math.min(99, Math.floor(bytes * 100 / file.size)) });
         }
         report();
         update({ status: "Uploading…" });
@@ -151,14 +174,20 @@ function MovieQualityRow({ movieId, language, quality, current, readDuration, di
         }
         await Promise.all(Array.from({ length: Math.min(3, remaining.length) }, sendParts));
         update({ progress: { percent: 99, speed: 0, eta: null }, status: "Verifying uploaded video…" });
+        setUploadActivity(activityId, { status: "verifying" });
         const { asset } = await request("complete", quality);
         updateEntry(asset, null);
         update({ file: null, progress: null, status: "Uploaded" });
+        setUploadActivity(activityId, { status: "completed", percent: 100 });
       } catch (error) {
-        if (signal.aborted) update({ status: "Upload paused." });
+        if (signal.aborted) {
+          update({ status: "Upload paused." });
+          if (!store.getSnapshot()[slot]?.cancelRequested) setUploadActivity(activityId, { status: "paused" });
+        }
         else {
           controller.abort();
           update({ error: error.message, status: "" });
+          setUploadActivity(activityId, { status: "failed", error: error.message });
         }
       } finally {
         update({ controller: null });
@@ -172,15 +201,36 @@ function MovieQualityRow({ movieId, language, quality, current, readDuration, di
   }
 
   async function cancel(hasPending) {
+    const activityId = store.getSnapshot()[slot]?.activityId ||
+      (hasPending && findResumableUpload(href, entries.getSnapshot()[slot]?.pending?.name || pendingName));
     update({ busy: true, error: "" });
+    if (activityId) setUploadActivity(activityId, { status: "cancelling", error: "" });
     try {
       if (hasPending) await request("cancel", quality);
-      updateEntry(current?.asset ?? null, null);
+      updateEntry(entries.getSnapshot()[slot]?.asset ?? current?.asset ?? null, null);
       update({ file: null, progress: null, status: "" });
+      if (activityId) setUploadActivity(activityId, { status: "cancelled" });
     } catch (err) {
       update({ error: err.message });
+      if (activityId) setUploadActivity(activityId, { status: "failed", error: err.message });
     } finally {
       update({ busy: false });
+    }
+  }
+
+  function requestPause() {
+    const state = store.getSnapshot()[slot];
+    if (state?.status !== "Verifying uploaded video…") state?.controller?.abort();
+  }
+
+  function requestCancel() {
+    const state = store.getSnapshot()[slot];
+    if (state?.status === "Verifying uploaded video…") return;
+    if (state?.controller) {
+      update({ cancelRequested: true });
+      state.controller.abort();
+    } else if (!state?.busy) {
+      cancel(Boolean(entries.getSnapshot()[slot]?.pending ?? current?.pending));
     }
   }
 
@@ -190,7 +240,7 @@ function MovieQualityRow({ movieId, language, quality, current, readDuration, di
     upload(files[0]);
   }
 
-  return <li className="grid grid-cols-[4rem_minmax(0,1fr)] border-t border-[var(--admin-border)] px-3 py-2">
+  return <li ref={rowRef} className={`grid grid-cols-[4rem_minmax(0,1fr)] border-t border-[var(--admin-border)] px-3 py-2 ${highlighted ? "bg-[var(--admin-soft)]" : ""}`}>
     <strong className="pt-2 text-sm">{displayQuality}</strong>
     <div className="min-w-0 space-y-2">
       <input ref={inputRef} hidden type="file" accept={videoFileAccept} aria-label={`Select ${displayQuality} video`}
@@ -219,14 +269,9 @@ function MovieQualityRow({ movieId, language, quality, current, readDuration, di
           {status || "Incomplete upload"}
         </p>}
         <div className="flex flex-wrap gap-2">
-          {busy && !checking && controller && <Button type="button" size="sm" variant="outline" onClick={() => controller.abort()}>Pause</Button>}
+          {busy && !checking && controller && <Button type="button" size="sm" variant="outline" onClick={requestPause}>Pause</Button>}
           {!busy && file && <Button type="button" size="sm" disabled={disabled} onClick={() => upload(file)}>Resume</Button>}
-          {(file || current?.pending) && !checking && <Button type="button" size="sm" variant="outline" disabled={disabled || (busy && !controller)} onClick={() => {
-            if (controller) {
-              update({ cancelRequested: true });
-              controller.abort();
-            } else cancel(Boolean(current?.pending));
-          }}>Cancel</Button>}
+          {(file || current?.pending) && !checking && <Button type="button" size="sm" variant="outline" disabled={disabled || (busy && !controller)} onClick={requestCancel}>Cancel</Button>}
         </div>
       </div>}
       {!busy && !file && <button type="button" disabled={disabled} onClick={() => inputRef.current?.click()}
@@ -367,7 +412,7 @@ export function MoviePreview({ movieId, entries, tracks, nameForLanguage, reques
   );
 }
 
-function MovieSubtitleLibrary({ movieId, language, languages, tracks, onChange, disabled }) {
+function MovieSubtitleLibrary({ movieId, title, language, languages, tracks, onChange, disabled }) {
   const scope = JSON.stringify(["movie-subtitle", movieId, language]);
   const [subtitleLanguage, setSubtitleLanguage] = useState("");
   const [file, setFile] = useState(null);
@@ -382,6 +427,11 @@ function MovieSubtitleLibrary({ movieId, language, languages, tracks, onChange, 
     setBusy(true);
     setError("");
     setStatus("");
+    const activityId = action === "subtitle-save" ? crypto.randomUUID() : null;
+    if (activityId) setUploadActivity(activityId, {
+      group: `movie:${movieId}`, title, name: file.name, detail: `${language} · Subtitle · ${subtitleLanguage}`,
+      href: movieUploadLink(movieId, language, "subtitle"), status: "uploading",
+    });
     await trackBackgroundUpload(async () => {
       try {
         if (action === "subtitle-save" && file.size > 524288) throw new Error("Subtitle files must be 512 KB or smaller.");
@@ -389,6 +439,7 @@ function MovieSubtitleLibrary({ movieId, language, languages, tracks, onChange, 
           language, subtitleLanguage, name: file.name, text: await file.text(),
         } : { language, subtitleLanguage: track.subtitleLanguage };
         const result = await mediaRequest(movieId, action, data);
+        if (activityId) setUploadActivity(activityId, { status: "completed", percent: 100 });
         onChange(data.subtitleLanguage, result.subtitle);
         if (action === "subtitle-save") {
           setStatus("Subtitle track saved.");
@@ -397,6 +448,7 @@ function MovieSubtitleLibrary({ movieId, language, languages, tracks, onChange, 
         } else setStatus("Subtitle track removed.");
       } catch (error) {
         setError(error.message);
+        if (activityId) setUploadActivity(activityId, { status: "failed", error: error.message });
       } finally {
         setBusy(false);
       }
@@ -438,12 +490,17 @@ function MovieSubtitleLibrary({ movieId, language, languages, tracks, onChange, 
 }
 
 export default function MovieAssetWorkspace({ movie, section, entries, tracks, languages, onTrackChange, readDuration, disabled, subtitlesEnabled: enabled, onSubtitleToggle, onPublish, onSaveDraft, onLanguageAvailability, publishing }) {
+  const uploadQuery = useSearchParams();
+  const uploadLanguage = uploadQuery.get("uploadLanguage");
+  const uploadQuality = uploadQuery.get("uploadQuality");
+  const uploadFocus = uploadQuery.get("uploadFocus");
   const [toggleError, setToggleError] = useState("");
   const [savingToggle, setSavingToggle] = useState(false);
   const saved = movie.localizations || [];
   const variants = (movie.selectedLanguageCodes || saved.map((row) => row.language))
     .map((language) => saved.find((row) => row.language === language) || { language });
-  const [selection, setSelection] = useState("");
+  const [selection, setSelection] = useState(uploadLanguage || "");
+  useEffect(() => { if (uploadLanguage) setSelection(uploadLanguage); }, [uploadLanguage, uploadQuality, uploadFocus]);
   const [previewRequest, setPreviewRequest] = useState(null);
   const previewAnchor = useRef(null);
 
@@ -507,11 +564,13 @@ export default function MovieAssetWorkspace({ movie, section, entries, tracks, l
         {toggleError && <p role="alert" className="tvk-validation">{toggleError}</p>}
         {!ready ? <p role="alert" className="tvk-validation text-sm">
           Save {nameForLanguage(current.language)} title, description, poster, and banner in Details before uploading.
-        </p> : section === "video-assets" ? <MovieQualityUploads key={current.language} movieId={movie._id} language={current.language}
+        </p> : section === "video-assets" ? <MovieQualityUploads key={current.language} movieId={movie._id} title={movie.title} language={current.language}
+          highlightQuality={current.language === uploadLanguage ? uploadQuality : null}
+          uploadFocus={uploadFocus}
           entries={entries.filter((row) => row.language === current.language)}
           onPreview={(row) => setPreviewRequest({ language: row.language, quality: row.quality })}
           readDuration={readDuration} disabled={disabled} /> : enabled ? (
-          <MovieSubtitleLibrary key={current.language} movieId={movie._id} language={current.language} languages={languages}
+          <MovieSubtitleLibrary key={current.language} movieId={movie._id} title={movie.title} language={current.language} languages={languages}
             tracks={tracks.filter((track) => track.language === current.language)}
             onChange={(code, track) => onTrackChange(current.language, code, track)} disabled={disabled} />
         ) : <p className="text-sm">Subtitles are optional. Enable them to attach tracks.</p>}

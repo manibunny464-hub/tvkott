@@ -10,7 +10,8 @@
     "landing:styles": "node scripts/prepare-landing-styles.cjs",
     "setup:s3": "node scripts/setup-s3-cors.mjs",
     "cron:payments": "node --env-file=.env.local scripts/cron/reconcile-payments.mjs",
-    "test:subscriptions": "node --env-file=.env.local scripts/tests/test-subscription-features.mjs"
+    "test:subscriptions": "node --env-file=.env.local scripts/tests/test-subscription-features.mjs",
+    "test:admin-uploads": "node --test scripts/tests/admin-uploads.test.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1045.0",

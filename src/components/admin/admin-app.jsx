@@ -6,7 +6,7 @@ import Swal from "sweetalert2";
 /* eslint-disable @next/next/no-img-element, react-hooks/set-state-in-effect, react-hooks/exhaustive-deps, jsx-a11y/alt-text */
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   Activity,
   BarChart3,
@@ -117,7 +117,8 @@ import SupportChatView from "./SupportChatView";
 import RichTextEditor from "./RichTextEditor";
 import MovieAssetWorkspace, { useMovieUploadEntries } from "./movie-quality-uploads";
 import { videoContentType, videoFileAccept } from "@/lib/admin/video-format";
-import { trackBackgroundUpload, uploadScope, useUploadField } from "./background-uploads";
+import { retargetUploads, setUploadActivity, trackBackgroundUpload, uploadScope, useUploadField } from "./background-uploads";
+import { episodeUploadLink } from "./upload-activity";
 import VideoUploadProgress from "./video-upload-progress";
 import SeriesPreview from "./series-preview";
 import MovieView from "./movie-view";
@@ -7706,6 +7707,9 @@ function TitleLanguageEditor({ languages, value, onChange, title, description, o
 
 function MovieEditor({ editing, media, subtitles, onSaved, notify, canEdit }) {
   const router = useRouter();
+  const uploadQuery = useSearchParams();
+  const linkedStep = uploadQuery.get("step");
+  const mediaLink = uploadQuery.toString();
   const movieMedia = useMovieUploadEntries(editing?._id, media || []);
   const [trackEdits, setTrackEdits] = useUploadField(JSON.stringify(["movie-subtitles", editing?._id]), "edits", {});
   const trackKey = (language, subtitleLanguage) => JSON.stringify([language, subtitleLanguage]);
@@ -7718,6 +7722,9 @@ function MovieEditor({ editing, media, subtitles, onSaved, notify, canEdit }) {
   const [savedAvailability, setSavedAvailability] = useState(null);
   const studioMovie = { ...editing, ...savedMovieLanguages, ...savedAvailability };
   const [section, setSection] = useState(() => editing && typeof window !== "undefined" && new URLSearchParams(window.location.search).get("step") === "media" ? "video-assets" : "details");
+  useEffect(() => {
+    if (linkedStep === "media" || linkedStep === "subtitles") setSection(linkedStep === "media" ? "video-assets" : "subtitles");
+  }, [linkedStep, mediaLink]);
   const [saveError, setSaveError] = useState("");
   function updateTrack(language, subtitleLanguage, track) {
     setTrackEdits((current) => ({ ...current, [trackKey(language, subtitleLanguage)]: track || null }));
@@ -9984,8 +9991,24 @@ async function uploadTrailerParts(file, onProgress) {
 }
 
 // Legacy single-part presigned upload for small files / other uses
-async function uploadToS3(file, folder, onProgress) {
-  return trackBackgroundUpload(() => uploadSignedFile(file, folder, onProgress));
+async function uploadToS3(file, folder, onProgress, activityDetails) {
+  const activityId = crypto.randomUUID();
+  const href = window.location.pathname + window.location.search;
+  setUploadActivity(activityId, { group: href, title: folder === "artists" ? "Cast & Crew" : "Media",
+    href, ...activityDetails, name: file.name, status: "uploading", percent: 0 });
+  return trackBackgroundUpload(async () => {
+    try {
+      const result = await uploadSignedFile(file, folder, (percent) => {
+        setUploadActivity(activityId, { percent });
+        onProgress?.(percent);
+      });
+      setUploadActivity(activityId, { status: "completed", percent: 100 });
+      return result;
+    } catch (error) {
+      setUploadActivity(activityId, { status: "failed", error: error.message });
+      throw error;
+    }
+  });
 }
 
 async function uploadSignedFile(file, folder, onProgress) {
@@ -11306,6 +11329,7 @@ function formatEta(sec) {
 
 function CompactVideoUploader({
   scope,
+  activityDetails,
   langName,
   quality,
   existing,
@@ -11321,10 +11345,10 @@ function CompactVideoUploader({
   const [fileSize, setFileSize] = useUploadField(key, "size", 0);
   const [errorMsg, setErrorMsg] = useUploadField(key, "error", "");
   const [isDragOver, setIsDragOver] = useState(false);
-  const [controller, setController] = useUploadField(key, "controller", null);
+  const [, setController] = useUploadField(key, "controller", null);
   const inputRef = useRef(null);
 
-  const uploadFile = async (file) => {
+  const uploadFile = async (file, activityId = crypto.randomUUID()) => {
     if (uploadScope(key).getSnapshot().controller) return;
     const contentType = videoContentType(file.name, file.type);
     if (!contentType || !file.size) {
@@ -11339,17 +11363,30 @@ function CompactVideoUploader({
     setSpeed(0);
     setEta(0);
     setErrorMsg("");
+    const publish = (fields) => setUploadActivity(activityId, fields);
 
     const ctrl = createMultipartUpload(file, "episodes", (pct, bps, etaSec) => {
       setProg(pct);
       setSpeed(bps);
       setEta(etaSec);
+      publish({ percent: pct });
     });
     setController(ctrl);
+    let verifying = false;
+    const actions = {
+      pause() { if (!verifying) { ctrl.pause(); setStatus("paused"); publish({ status: "paused" }); } },
+      resume() { if (!verifying) { ctrl.resume(); setStatus("uploading"); publish({ status: "uploading" }); } },
+      cancel() { if (!verifying) { ctrl.cancel(); setStatus("cancelled"); publish({ status: "cancelling" }); } },
+      retry() { ctrl.cancel(); return uploadFile(file, activityId); },
+    };
+    uploadScope(key).set((current) => ({ ...current, actions }));
+    setUploadActivity(activityId, { ...activityDetails, name: file.name, status: "uploading", percent: 0, error: "" }, actions);
 
     await trackBackgroundUpload(async () => {
       try {
         const result = await ctrl.promise;
+        verifying = true;
+        publish({ status: "verifying" });
         const duration = await readVideoDuration(file).catch(() => 0);
         onFileChange({
           url: result.url,
@@ -11359,15 +11396,19 @@ function CompactVideoUploader({
           type: contentType,
         });
         setStatus("done");
+        publish({ status: "completed", percent: 100 });
       } catch (err) {
         if (err.message === "Upload cancelled") {
           setStatus("cancelled");
+          publish({ status: "cancelled" });
         } else {
           setStatus("error");
           setErrorMsg(err.message || "Upload failed");
+          setUploadActivity(activityId, { status: "failed", error: err.message || "Upload failed" }, { retry: actions.retry });
         }
       } finally {
         setController(null);
+        uploadScope(key).set((current) => ({ ...current, actions: null }));
         // Reset the file input so same file can be re-selected
         if (inputRef.current) inputRef.current.value = "";
       }
@@ -11379,18 +11420,11 @@ function CompactVideoUploader({
     if (file) uploadFile(file);
   };
 
-  const handlePause = () => {
-    controller?.pause();
-    setStatus("paused");
-  };
-
-  const handleResume = () => {
-    controller?.resume();
-    setStatus("uploading");
-  };
+  const handlePause = () => uploadScope(key).getSnapshot().actions?.pause();
+  const handleResume = () => uploadScope(key).getSnapshot().actions?.resume();
 
   const handleCancel = () => {
-    controller?.cancel();
+    uploadScope(key).getSnapshot().actions?.cancel();
     setStatus("cancelled");
     setProg(0);
   };
@@ -11651,47 +11685,60 @@ function createSubtitleUpload(file, onProgress) {
   return controller;
 }
 
-function CompactSubtitleUploader({ scope, langName, existingUrl, onFileChange, submitting }) {
+function CompactSubtitleUploader({ scope, activityDetails, langName, existingUrl, onFileChange, submitting }) {
   const key = JSON.stringify([scope, langName, "subtitle"]);
   const [status, setStatus] = useUploadField(key, "status", existingUrl ? "done" : "idle");
   const [progress, setProgress] = useUploadField(key, "progress", 0);
   const [errorMsg, setErrorMsg] = useUploadField(key, "error", "");
   const inputRef = useRef(null);
-  const [controller, setController] = useUploadField(key, "controller", null);
+  const [, setController] = useUploadField(key, "controller", null);
 
-  const handleFileSelect = async (e) => {
-    const file = e.target.files?.[0];
+  const uploadFile = async (file, activityId = crypto.randomUUID()) => {
     if (!file || uploadScope(key).getSnapshot().controller) return;
 
     setStatus("uploading");
     setProgress(0);
     setErrorMsg("");
+    const publish = (fields) => setUploadActivity(activityId, fields);
 
     const ctrl = createSubtitleUpload(file, (pct) => {
       setProgress(pct);
+      publish({ percent: pct });
     });
     setController(ctrl);
+    const actions = {
+      cancel() { ctrl.cancel(); setStatus("idle"); publish({ status: "cancelling" }); },
+      retry: () => uploadFile(file, activityId),
+    };
+    uploadScope(key).set((current) => ({ ...current, actions }));
+    setUploadActivity(activityId, { ...activityDetails, name: file.name, status: "uploading", percent: 0, error: "" }, actions);
     await trackBackgroundUpload(async () => {
       try {
         const result = await ctrl.promise;
         onFileChange(result.url);
         setStatus("done");
+        publish({ status: "completed", percent: 100 });
       } catch (err) {
         if (err.message === "Upload cancelled") {
           setStatus("idle");
+          publish({ status: "cancelled" });
         } else {
           setStatus("error");
           setErrorMsg(err.message || "Upload failed");
+          setUploadActivity(activityId, { status: "failed", error: err.message || "Upload failed" }, { retry: actions.retry });
         }
       } finally {
         setController(null);
+        uploadScope(key).set((current) => ({ ...current, actions: null }));
         if (inputRef.current) inputRef.current.value = "";
       }
     }, scope);
   };
 
+  const handleFileSelect = (event) => uploadFile(event.target.files?.[0]);
+
   const handleCancel = () => {
-    controller?.cancel();
+    uploadScope(key).getSnapshot().actions?.cancel();
     setStatus("idle");
     setProgress(0);
   };
@@ -11775,6 +11822,13 @@ function EpisodesView({
   setSelectedSeriesTitle,
 }) {
   const router = useRouter();
+  const uploadQuery = useSearchParams();
+  const requestedEpisode = uploadQuery.get("uploadEpisode");
+  const requestedSeason = uploadQuery.get("seasonId");
+  const requestedLanguage = uploadQuery.get("uploadLanguage");
+  const requestedQuality = uploadQuery.get("uploadQuality");
+  const requestedFocus = uploadQuery.get("uploadFocus");
+  const openedUpload = useRef(null);
   const [seasons, setSeasons] = useState([]);
   const [selectedSeasonId, setSelectedSeasonId] = useState("");
   const [episodes, setEpisodes] = useState([]);
@@ -11796,10 +11850,10 @@ function EpisodesView({
   const [videoFile, setVideoFile] = useState(null);
   const [baseLanguagesData, setLanguagesData] = useState([]);
   const episodeKey = JSON.stringify(["episode", selectedSeriesId, selectedSeasonId, editing?._id || editing?.id || "new"]);
-  const [uploadVersion, setEpisodeUploadVersion] = useUploadField(episodeKey, "version", 0);
+  const [uploadVersion, setEpisodeUploadVersion] = useUploadField(episodeKey, "version", 0, true);
   const episodeUploadKey = JSON.stringify([episodeKey, uploadVersion]);
   const episodeUploadStore = uploadScope(episodeUploadKey);
-  const [mediaEdits, setMediaEdits] = useUploadField(episodeUploadKey, "edits", {});
+  const [mediaEdits, setMediaEdits] = useUploadField(episodeUploadKey, "edits", {}, true);
   const languagesData = baseLanguagesData.map((language) => {
     const edits = mediaEdits[language.language];
     if (!edits) return language;
@@ -11986,7 +12040,7 @@ function EpisodesView({
         }
       }
 
-      if (selectedSeasonId && seasons.length > 0) {
+      if (selectedSeasonId && seasons.length > 0 && !url.searchParams.has("uploadEpisode")) {
         const found = seasons.find(s => (s._id || s.id) === selectedSeasonId);
         if (found) {
           const val = String(found.seasonNumber);
@@ -12076,6 +12130,46 @@ function EpisodesView({
       setEpisodes([]);
     }
   }, [selectedSeasonId]);
+
+  useEffect(() => {
+    if (requestedEpisode && requestedSeason && seasons.some((season) => (season._id || season.id) === requestedSeason)) {
+      setSelectedSeasonId(requestedSeason);
+    }
+  }, [requestedEpisode, requestedSeason, seasons]);
+
+  useEffect(() => {
+    if (!requestedEpisode || !selectedSeasonId || (requestedSeason && requestedSeason !== selectedSeasonId)) return;
+    const request = JSON.stringify([requestedEpisode, selectedSeasonId, requestedLanguage, requestedQuality, requestedFocus]);
+    if (openedUpload.current === request) return;
+    const episode = requestedEpisode === "new" ? null : episodes.find((item) => (item._id || item.id) === requestedEpisode);
+    if (requestedEpisode !== "new" && !episode) return;
+    openedUpload.current = request;
+    setEditing(episode);
+    setEditTab(requestedQuality === "subtitle" ? "subtitles" : "video-assets");
+    setOpen(true);
+  }, [requestedEpisode, requestedSeason, requestedLanguage, requestedQuality, requestedFocus, selectedSeasonId, episodes]);
+
+  useEffect(() => {
+    if (!open || !requestedLanguage || !requestedQuality || (editing?._id || editing?.id || "new") !== requestedEpisode) return;
+    setActiveTab(requestedLanguage);
+    const frame = requestAnimationFrame(() => {
+      document.getElementById(`episode-upload-${requestedLanguage}-${requestedQuality}`)?.scrollIntoView({ block: "center" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [open, editing, requestedEpisode, requestedLanguage, requestedQuality, requestedFocus, editTab]);
+
+  function episodeActivity(language, quality) {
+    const series = seriesList.find((item) => (item._id || item.id) === selectedSeriesId);
+    const season = seasons.find((item) => (item._id || item.id) === selectedSeasonId);
+    return {
+      group: `series:${selectedSeriesId}`,
+      scope: episodeUploadKey,
+      title: series?.title || "Series",
+      detail: `Season ${season?.seasonNumber || "—"} · Episode ${form.episodeNumber || "new"} · ${language} · ${quality}`,
+      href: episodeUploadLink({ seriesId: selectedSeriesId, seasonId: selectedSeasonId,
+        episodeId: editing?._id || editing?.id || "new", language, quality }),
+    };
+  }
 
   // Poll for active transcoding status updates
   useEffect(() => {
@@ -12371,6 +12465,9 @@ function EpisodesView({
       }
 
       notify(editing ? "Episode updated" : "Episode created");
+      const savedEpisode = payload.episode?._id || payload.episode?.id;
+      if (!editing && savedEpisode) retargetUploads(episodeUploadKey, (href) =>
+        href.replace("uploadEpisode=new", `uploadEpisode=${encodeURIComponent(savedEpisode)}`));
       setMediaEdits({});
       setEpisodeUploadVersion((version) => version + 1);
       if (!keepOpen) {
@@ -12934,6 +13031,7 @@ function EpisodesView({
                                       return (
                                         <tr
                                           key={q}
+                                          id={`episode-upload-${lang.language}-${q}`}
                                           className="border-b border-[var(--admin-border)] last:border-b-0"
                                         >
                                           <td className="px-3 py-3 font-bold uppercase text-[var(--admin-muted)] text-[11px] align-top w-20">
@@ -12942,6 +13040,7 @@ function EpisodesView({
                                           <td className="px-3 py-2 w-full">
                                             <CompactVideoUploader
                                               scope={episodeUploadKey}
+                                              activityDetails={episodeActivity(lang.language, q)}
                                               langName={lang.language}
                                               quality={q}
                                               existing={existing}
@@ -13017,11 +13116,13 @@ function EpisodesView({
                   {languagesData.map((lang) => (
                     <div
                       key={lang.language}
+                      id={`episode-upload-${lang.language}-subtitle`}
                       className="flex items-center justify-between text-xs pb-3 border-b border-[var(--admin-border)] last:border-b-0 last:pb-0"
                     >
                       <span className="font-bold">{lang.language}</span>
                       {canUploadLanguage(lang.language) ? <CompactSubtitleUploader
                         scope={episodeUploadKey}
+                        activityDetails={episodeActivity(lang.language, "subtitle")}
                         langName={lang.language}
                         existingUrl={lang.subtitleFile}
                         onFileChange={(url) =>
@@ -13602,6 +13703,13 @@ function BulkEpisodesView({
   selectedSeriesTitle,
   setSelectedSeriesTitle,
 }) {
+  const uploadQuery = useSearchParams();
+  const requestedRow = uploadQuery.get("uploadEpisode");
+  const requestedSeason = uploadQuery.get("seasonId");
+  const requestedLanguage = uploadQuery.get("uploadLanguage");
+  const requestedQuality = uploadQuery.get("uploadQuality");
+  const requestedFocus = uploadQuery.get("uploadFocus");
+  const focusedUpload = useRef(null);
   const [seasons, setSeasons] = useState([]);
   const [selectedSeasonId, setSelectedSeasonId] = useState("");
   const [languagesList, setLanguagesList] = useState([]);
@@ -13612,7 +13720,7 @@ function BulkEpisodesView({
   const [activeQualities, setActiveQualities] = useState(["1080p", "720p"]);
   const uploadScopeKey = JSON.stringify(["bulk-episodes", selectedSeriesId, selectedSeasonId]);
   const bulkStore = uploadScope(uploadScopeKey);
-  const [episodeRows, setEpisodeRows] = useUploadField(uploadScopeKey, "rows", []);
+  const [episodeRows, setEpisodeRows] = useUploadField(uploadScopeKey, "rows", [], true);
   const [existingEpisodes, setExistingEpisodes] = useState([]);
   const [submitting, setSubmitting] = useState(false);
   const [editingRow, setEditingRow] = useState(null);
@@ -13629,6 +13737,29 @@ function BulkEpisodesView({
   const bulkFileInputRef = useRef(null);
   if (!bulkUploadControllers.has(bulkStore)) bulkUploadControllers.set(bulkStore, {});
   const uploadControllers = bulkUploadControllers.get(bulkStore);
+  useEffect(() => {
+    if (requestedRow && requestedSeason && seasons.some((season) => (season._id || season.id) === requestedSeason)) {
+      setSelectedSeasonId(requestedSeason);
+    }
+  }, [requestedRow, requestedSeason, seasons]);
+
+  useEffect(() => {
+    if (!requestedRow || (requestedSeason && requestedSeason !== selectedSeasonId) || !episodeRows.some((row) => row.id === requestedRow)) return;
+    const request = JSON.stringify([requestedRow, requestedLanguage, requestedQuality, requestedFocus]);
+    if (focusedUpload.current === request) return;
+    focusedUpload.current = request;
+    setActiveTab("episodes");
+    setExpandedEpisodeId(requestedRow);
+    if (requestedLanguage) setRowActiveLangs((current) => ({ ...current, [requestedRow]: requestedLanguage }));
+    if (requestedQuality && requestedQuality !== "subtitle") {
+      setActiveQualities((current) => current.includes(requestedQuality) ? current : [...current, requestedQuality]);
+    }
+    requestAnimationFrame(() => {
+      const target = document.getElementById(`bulk-upload-${requestedRow}-${requestedQuality}`) ||
+        document.getElementById(`bulk-upload-${requestedRow}`);
+      target?.scrollIntoView({ block: "center" });
+    });
+  }, [requestedRow, requestedSeason, selectedSeasonId, requestedLanguage, requestedQuality, requestedFocus, episodeRows]);
 
   // Sync Series Languages
   const seriesList = data?.series || [];
@@ -13742,7 +13873,7 @@ function BulkEpisodesView({
         }
       }
 
-      if (selectedSeasonId && seasons.length > 0) {
+      if (selectedSeasonId && seasons.length > 0 && !url.searchParams.has("uploadEpisode")) {
         const found = seasons.find(s => (s._id || s.id) === selectedSeasonId);
         if (found) {
           const val = String(found.seasonNumber);
@@ -13966,7 +14097,7 @@ function BulkEpisodesView({
     }
   };
 
-  const handleCellUpload = async (file, rowId, lang, type, quality) => {
+  const handleCellUpload = async (file, rowId, lang, type, quality, activityId = crypto.randomUUID()) => {
     if (!file) return;
     if (type === "video" && (!file.size || !videoContentType(file.name, file.type))) {
       notify("Choose a valid video file.", "error");
@@ -13980,6 +14111,18 @@ function BulkEpisodesView({
     const cellKey = `${rowId}_${lang}_${type === "subtitle" ? "subtitle" : quality}`;
 
     if (uploadControllers[cellKey]) return;
+    const activityScope = JSON.stringify([uploadScopeKey, rowId]);
+    const displayQuality = type === "subtitle" ? "subtitle" : quality;
+    const supportsPause = type === "video" && file.size >= 5 * 1024 * 1024;
+    const episode = bulkStore.getSnapshot().rows?.find((row) => row.id === rowId);
+    const publish = (fields) => setUploadActivity(activityId, fields);
+    setUploadActivity(activityId, {
+      group: `series:${selectedSeriesId}`, scope: activityScope, title: activeSeries?.title || "Series", name: file.name,
+      detail: `Season ${activeSeason?.seasonNumber || "—"} · Episode ${episode?.episodeNumber || "—"} · ${lang} · ${displayQuality}`,
+      href: episodeUploadLink({ seriesId: selectedSeriesId, seasonId: selectedSeasonId, episodeId: rowId,
+        language: lang, quality: displayQuality, bulk: true }),
+      status: "uploading", percent: 0, error: "",
+    });
 
     setCellUploads((prev) => ({
       ...prev,
@@ -13995,13 +14138,20 @@ function BulkEpisodesView({
         quality,
         type,
         file,
+        supportsPause,
       },
     }));
 
     return trackBackgroundUpload(async () => {
+      let ctrl;
+      const retry = () => {
+        ctrl?.cancel();
+        return handleCellUpload(file, rowId, lang, type, quality, activityId);
+      };
       try {
         const folder = type === "subtitle" ? "subtitles" : "episodes";
-        const ctrl = startUploadCell(file, folder, (pct, bps, etaSec) => {
+        ctrl = startUploadCell(file, folder, (pct, bps, etaSec) => {
+          publish({ percent: pct });
           setCellUploads((prev) => {
             if (!prev[cellKey]) return prev;
             return {
@@ -14017,12 +14167,41 @@ function BulkEpisodesView({
           });
         });
 
+        let verifying = false;
+        function setCellStatus(status) {
+          setCellUploads((rows) => rows[cellKey] ? { ...rows, [cellKey]: { ...rows[cellKey], status } } : rows);
+          publish({ status });
+        }
+        const actions = {
+          ...(supportsPause ? {
+            pause() { if (!verifying) { ctrl.pause(); setCellStatus("paused"); } },
+            resume() { if (!verifying) { ctrl.resume(); setCellStatus("uploading"); } },
+          } : {}),
+          cancel() {
+            if (verifying) return;
+            ctrl.cancel();
+            publish({ status: "cancelling" });
+            setCellUploads((rows) => {
+              const next = { ...rows };
+              delete next[cellKey];
+              return next;
+            });
+          },
+          retry,
+        };
+        ctrl.activityActions = actions;
+        setUploadActivity(activityId, {}, actions);
         uploadControllers[cellKey] = ctrl;
 
         const durationPromise = type === "video" ? readVideoDuration(file).catch(() => 0) : 0;
         const result = await ctrl.promise;
+        verifying = true;
+        if (!bulkStore.getSnapshot().cells?.[cellKey]) {
+          publish({ status: "cancelled" });
+          return;
+        }
+        publish({ status: "verifying" });
         const duration = await durationPromise;
-        if (!bulkStore.getSnapshot().cells?.[cellKey]) return;
 
         setEpisodeRows((prevRows) =>
           prevRows.map((row) => {
@@ -14081,15 +14260,18 @@ function BulkEpisodesView({
             },
           };
         });
+        publish({ status: "completed", percent: 100 });
 
       } catch (err) {
         if (err.message === "Upload cancelled") {
+          publish({ status: "cancelled" });
           setCellUploads((prev) => {
             const next = { ...prev };
             delete next[cellKey];
             return next;
           });
         } else {
+          setUploadActivity(activityId, { status: "failed", error: err.message }, { retry });
           setCellUploads((prev) => {
             if (!prev[cellKey]) return prev;
             return {
@@ -14357,11 +14539,7 @@ Supported Qualities: 4k, 1080p, 720p, 480p, 360p
     Object.keys(uploadControllers).forEach((key) => {
       const upload = cellUploads[key];
       if (upload && upload.status === "uploading") {
-        uploadControllers[key]?.pause();
-        setCellUploads((prev) => ({
-          ...prev,
-          [key]: { ...prev[key], status: "paused" },
-        }));
+        uploadControllers[key]?.activityActions.pause?.();
       }
     });
   };
@@ -14370,45 +14548,28 @@ Supported Qualities: 4k, 1080p, 720p, 480p, 360p
     Object.keys(uploadControllers).forEach((key) => {
       const upload = cellUploads[key];
       if (upload && upload.status === "paused") {
-        uploadControllers[key]?.resume();
-        setCellUploads((prev) => ({
-          ...prev,
-          [key]: { ...prev[key], status: "uploading" },
-        }));
+        uploadControllers[key]?.activityActions.resume?.();
       }
     });
   };
 
   const cancelAll = () => {
     Object.keys(uploadControllers).forEach((key) => {
-      uploadControllers[key]?.cancel();
+      uploadControllers[key]?.activityActions.cancel();
     });
     setCellUploads({});
   };
 
   const pauseFile = (key) => {
-    uploadControllers[key]?.pause();
-    setCellUploads((prev) => ({
-      ...prev,
-      [key]: { ...prev[key], status: "paused" },
-    }));
+    uploadControllers[key]?.activityActions.pause?.();
   };
 
   const resumeFile = (key) => {
-    uploadControllers[key]?.resume();
-    setCellUploads((prev) => ({
-      ...prev,
-      [key]: { ...prev[key], status: "uploading" },
-    }));
+    uploadControllers[key]?.activityActions.resume?.();
   };
 
   const cancelFile = (key) => {
-    uploadControllers[key]?.cancel();
-    setCellUploads((prev) => {
-      const next = { ...prev };
-      delete next[key];
-      return next;
-    });
+    uploadControllers[key]?.activityActions.cancel();
   };
 
   const startAllQueued = () => {
@@ -14463,6 +14624,13 @@ Supported Qualities: 4k, 1080p, 720p, 480p, 360p
           throw new Error(payload.message || "Save failed");
         }
         processed++;
+        const savedEpisode = payload.episode?._id || payload.episode?.id || existing?._id || existing?.id;
+        if (savedEpisode) retargetUploads(JSON.stringify([uploadScopeKey, row.id]), (href) => {
+          const next = new URL(href, window.location.origin);
+          next.searchParams.set("section", "episodes");
+          next.searchParams.set("uploadEpisode", savedEpisode);
+          return next.pathname + next.search;
+        });
         updateRow(row.id, { status: "uploaded" });
       }
 
@@ -15668,6 +15836,7 @@ Supported Qualities: 4k, 1080p, 720p, 480p, 360p
                   return (
                     <div
                       key={row.id}
+                      id={`bulk-upload-${row.id}`}
                       className={cn(
                         "episode-card",
                         rowProg === 100
@@ -15969,6 +16138,7 @@ Supported Qualities: 4k, 1080p, 720p, 480p, 360p
                                   </div>
 
                                   <div
+                                    id={`bulk-upload-${row.id}-subtitle`}
                                     onClick={() => {
                                       setUploadTarget({ rowId: row.id, lang: activeLang, type: "subtitle" });
                                       fileInputRef.current?.click();
@@ -15994,7 +16164,7 @@ Supported Qualities: 4k, 1080p, 720p, 480p, 360p
                                     const videoFile = isDone ? (langData.videoFiles || []).find((f) => f.quality === q) : null;
 
                                     return (
-                                      <div key={q} className="flex flex-col md:flex-row md:items-center justify-between p-2.5 bg-black/30 rounded border border-white/5 gap-2">
+                                      <div key={q} id={`bulk-upload-${row.id}-${q}`} className="flex flex-col md:flex-row md:items-center justify-between p-2.5 bg-black/30 rounded border border-white/5 gap-2">
                                         <div className="flex items-center gap-2">
                                           <span className="text-[10px] font-bold px-2 py-0.5 bg-white/10 rounded uppercase text-white tracking-wide shrink-0">
                                             {q}
@@ -16025,7 +16195,7 @@ Supported Qualities: 4k, 1080p, 720p, 480p, 360p
                                               </div>
                                             </div>
                                             <div className="flex gap-1.5 shrink-0">
-                                              {upload.status === "uploading" ? (
+                                              {upload.status === "uploading" && upload.supportsPause ? (
                                                 <button
                                                   type="button"
                                                   onClick={() => pauseFile(cellKey)}
@@ -17010,6 +17180,17 @@ function AuditView() {
 
 function TrailerLibrary(props) {
   const [type, setType] = useState(props.selectedSeriesId ? "season" : "movie");
+  const uploadQuery = useSearchParams();
+  const linkedSeries = uploadQuery.get("seriesId");
+  const linkedMovie = uploadQuery.get("movieId");
+  const uploadFocus = uploadQuery.get("uploadFocus");
+  useEffect(() => {
+    if (linkedMovie) setType("movie");
+    else if (linkedSeries) {
+      setType("season");
+      props.setSelectedSeriesId(linkedSeries);
+    }
+  }, [linkedMovie, linkedSeries, uploadFocus, props.setSelectedSeriesId]);
   return <>
     <div className="mx-auto flex max-w-[1580px] gap-2 px-4 pt-5 sm:px-6" role="group" aria-label="Trailer type">
       <Button type="button" variant={type === "movie" ? "primary" : "outline"} aria-pressed={type === "movie"} onClick={() => setType("movie")}>Movie Trailers</Button>
@@ -17020,12 +17201,25 @@ function TrailerLibrary(props) {
 }
 
 function MovieTrailersView({ notify }) {
+  const uploadQuery = useSearchParams();
+  const linkedMovie = uploadQuery.get("movieId");
+  const linkedLanguage = uploadQuery.get("uploadLanguage");
+  const uploadFocus = uploadQuery.get("uploadFocus");
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
   const [list, setList] = useState(null);
   const [movie, setMovie] = useState(null);
   const [language, setLanguage] = useState("");
   const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (!linkedMovie) return;
+    let active = true;
+    apiFetch(`/api/admin/movies/${encodeURIComponent(linkedMovie)}`).then(({ movie }) => {
+      if (active) { setMovie(movie); setLanguage(linkedLanguage || ""); }
+    }).catch((error) => { if (active) setError(error.message); });
+    return () => { active = false; };
+  }, [linkedMovie, linkedLanguage, uploadFocus]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -17207,7 +17401,14 @@ function MovieTrailerEditor({ movie, row, onSaved, notify }) {
       if (!remove) {
         if (!["video/mp4", "video/webm"].includes(file?.type)) throw new Error("Choose an MP4 or WebM trailer.");
         setUploadPercent(0);
-        const asset = uploaded?.file === file ? uploaded : { ...await uploadToS3(file, "trailers", setUploadPercent), file };
+        const asset = uploaded?.file === file ? uploaded : {
+          ...await uploadToS3(file, "trailers", setUploadPercent, {
+            group: `movie:${movie._id}`, title: primaryCatalogDetails(movie).title,
+            detail: `${row.language} · Trailer`,
+            href: `/admin/trailers-admin?${new URLSearchParams({ movieId: movie._id, uploadLanguage: row.language })}`,
+          }),
+          file,
+        };
         setUploaded(asset);
         setUploadPercent(100);
         body.set("videoKey", asset.key);
@@ -17249,8 +17450,12 @@ function MovieTrailerEditor({ movie, row, onSaved, notify }) {
   </section>;
 }
 
-function SeasonLanguageTrailers({ seriesId, seasons, language, name, disabled, notify }) {
-  const [selection, setSelection] = useState("");
+function SeasonLanguageTrailers({ seriesId, title, seasons, language, name, disabled, notify }) {
+  const uploadQuery = useSearchParams();
+  const linkedSeason = uploadQuery.get("seasonId");
+  const uploadFocus = uploadQuery.get("uploadFocus");
+  const [selection, setSelection] = useState(linkedSeason || "");
+  useEffect(() => { if (linkedSeason) setSelection(linkedSeason); }, [linkedSeason, uploadFocus]);
   const seasonId = seasons.some((season) => season._id === selection) ? selection : seasons[0]?._id;
   return <section className="space-y-4 border-t border-[var(--admin-border)] pt-4">
     <h3 className="font-semibold">{name} season trailers</h3>
@@ -17261,16 +17466,17 @@ function SeasonLanguageTrailers({ seriesId, seasons, language, name, disabled, n
         </Select>
       </label>
       <SeasonTrailerEditor key={`${seasonId}:${language}`} seriesId={seriesId} seasonId={seasonId}
+        title={title} seasonNumber={seasons.find((season) => season._id === seasonId)?.seasonNumber}
         language={language} name={name} disabled={disabled} notify={notify} />
     </> : <p className="text-sm text-[var(--admin-muted)]">Add a season to upload its trailer.</p>}
   </section>;
 }
 
-function SeasonTrailerEditor({ seriesId, seasonId, language, name, disabled, notify }) {
+function SeasonTrailerEditor({ seriesId, seasonId, title, seasonNumber, language, name, disabled, notify }) {
   const scope = JSON.stringify(["season-trailer", seriesId, seasonId, language]);
   const [trailer, setTrailer] = useState(null);
   const [engagement, setEngagement] = useState({ likesEnabled: true, commentsEnabled: false, showLikeCount: true });
-  const [pending, setPending] = useUploadField(scope, "pending", null);
+  const [pending, setPending] = useUploadField(scope, "pending", null, true);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -17328,7 +17534,11 @@ function SeasonTrailerEditor({ seriesId, seasonId, language, name, disabled, not
         setPending(null);
         setUploading(true);
         try {
-          return await uploadToS3(file, "trailers", progress);
+          return await uploadToS3(file, "trailers", progress, {
+            group: `series:${seriesId}`, title,
+            detail: `Season ${seasonNumber || "—"} · ${name} · Trailer`,
+            href: `/admin/trailers-admin?${new URLSearchParams({ seriesId, seasonId, uploadLanguage: language })}`,
+          });
         } finally {
           setUploading(false);
         }
@@ -17350,9 +17560,12 @@ function SeasonTrailerEditor({ seriesId, seasonId, language, name, disabled, not
 }
 
 function TrailersView({ data, notify, selectedSeriesId, setSelectedSeriesId }) {
+  const uploadQuery = useSearchParams();
+  const linkedLanguage = uploadQuery.get("uploadLanguage");
+  const uploadFocus = uploadQuery.get("uploadFocus");
   const [detail, setDetail] = useState(null);
   const [options, setOptions] = useState([]);
-  const [selection, setSelection] = useState("");
+  const [selection, setSelection] = useState(linkedLanguage || "");
   const [error, setError] = useState("");
   const seriesList = data?.series || [];
 
@@ -17365,12 +17578,12 @@ function TrailersView({ data, notify, selectedSeriesId, setSelectedSeriesId }) {
     let active = true;
     setDetail(null);
     setError("");
-    setSelection("");
+    setSelection(linkedLanguage || "");
     apiFetch(`/api/admin/series/${selectedSeriesId}`).then((result) => {
       if (active) setDetail(result);
     }).catch((err) => { if (active) setError(err.message); });
     return () => { active = false; };
-  }, [selectedSeriesId]);
+  }, [selectedSeriesId, linkedLanguage, uploadFocus]);
 
   const currentDetail = detail?.series?._id === selectedSeriesId ? detail : null;
   const rows = currentDetail?.series?.localizations || [];
@@ -17393,7 +17606,8 @@ function TrailersView({ data, notify, selectedSeriesId, setSelectedSeriesId }) {
           </Select>
         </label>}
         {isLocalizationReady(row) ? <SeasonLanguageTrailers key={row.language} seriesId={selectedSeriesId}
-          seasons={currentDetail.seasons} language={row.language} name={languageName(row.language)} notify={notify} />
+          title={primaryCatalogDetails(currentDetail.series).title} seasons={currentDetail.seasons}
+          language={row.language} name={languageName(row.language)} notify={notify} />
           : <p role="alert" className="tvk-validation text-sm">Save the language title, description, poster, and banner in Series Details before uploading.</p>}
       </CardContent></Card>
     )}
