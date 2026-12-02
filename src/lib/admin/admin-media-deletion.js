@@ -1,0 +1,53 @@
+import { after } from 'next/server';
+import mongoose from 'mongoose';
+import { softDeletePatch } from '@/lib/admin/api';
+import { getMasterSettings } from '@/lib/admin/data';
+import { episodeVideoStorage, recordMediaKeys } from './episode-video-keys';
+import { processEpisodeVideoCleanup, queueDeletedMedia } from './episode-video-cleanup';
+
+export async function deleteAdminMedia(work) {
+  const settings = await getMasterSettings();
+  const storage = episodeVideoStorage(settings?.storage);
+  const environmentStorage = episodeVideoStorage();
+  const queued = await mongoose.connection.transaction(async (session) => {
+    const result = await work(session);
+    const ids = [];
+    const records = result.records || [];
+    for (const target of [storage, environmentStorage].filter((target, index, list) =>
+      target && (index === 0 || target.bucket !== list[0]?.bucket))) {
+      // Relative keys belong to the configured upload bucket.
+      const keys = recordMediaKeys(records, target, target === storage);
+      ids.push(...await queueDeletedMedia([...keys].map((key) => ({ key })), target, session));
+    }
+    for (const slot of result.slots || []) {
+      for (const media of [slot.asset, slot.upload].filter(Boolean)) {
+        const target = media.bucket === storage?.bucket ? storage : episodeVideoStorage({ bucket: media.bucket });
+        ids.push(...await queueDeletedMedia([{ key: media.key, uploadId: media.awsId }], target, session));
+      }
+    }
+    return ids;
+  });
+  if (queued.length) after(() => processEpisodeVideoCleanup(queued)
+    .catch((error) => console.error('s3 cleanup worker failed — retry queued', { reason: error.message })));
+  else console.info('no s3 deletion queued', { reason: 'No new app-managed S3 objects were unlinked.' });
+}
+
+export async function softDeleteMediaRecords(model, filter, session) {
+  const query = { ...filter, mediaCleanupRequested: { $ne: true } };
+  const selection = model.find(query).session(session);
+  if (model.modelName === 'Content') selection.select('+localizations +publishedMovie');
+  const records = await selection.lean();
+  if (records.length) {
+    await model.collection.updateMany({ _id: { $in: records.map(({ _id }) => _id) } },
+      { $set: { ...softDeletePatch(), mediaCleanupRequested: true } }, { session });
+  }
+  return records;
+}
+
+export async function deleteMovieMediaSlots(movieId, session) {
+  const database = mongoose.connection;
+  const slots = await database.collection('movie_media_slots').find({ movieId }, { session }).toArray();
+  await database.collection('movie_media_slots').deleteMany({ movieId }, { session });
+  await database.collection('movie_subtitle_tracks').deleteMany({ movieId }, { session });
+  return slots;
+}

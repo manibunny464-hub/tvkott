@@ -1,7 +1,7 @@
 import mongoose from 'mongoose';
-import { DeleteObjectsCommand, ListObjectVersionsCommand } from '@aws-sdk/client-s3';
+import { AbortMultipartUploadCommand, DeleteObjectsCommand, ListObjectVersionsCommand } from '@aws-sdk/client-s3';
 import s3 from '@/lib/s3';
-import { episodeVideoKeys, managedEpisodeKey } from './episode-video-keys';
+import { episodeVideoKeys, managedMediaKey, recordMediaPaths } from './episode-video-keys';
 
 const collection = () => mongoose.connection.collection('episode_video_cleanup');
 const jobId = (bucket, key) => JSON.stringify([bucket, key]);
@@ -12,7 +12,7 @@ export class EpisodeVideoUnavailable extends Error {
   }
 }
 
-async function touchVideo(storage, key, session, unlink = false) {
+async function touchVideo(storage, key, session, unlink = false, uploadId) {
   const jobs = collection();
   const _id = jobId(storage.bucket, key);
   const job = await jobs.findOne({ _id }, { session });
@@ -21,10 +21,22 @@ async function touchVideo(storage, key, session, unlink = false) {
     throw new EpisodeVideoUnavailable();
   }
   await jobs.updateOne({ _id }, {
-    $set: { bucket: storage.bucket, key, bases: storage.bases, state: unlink ? 'pending' : 'linked', nextAttempt: new Date() },
+    $set: { bucket: storage.bucket, key, bases: storage.bases, state: unlink ? 'pending' : 'linked', nextAttempt: new Date(),
+      ...(uploadId ? { uploadId } : {}) },
     $setOnInsert: { attempts: 0 },
   }, { session, upsert: true });
   return unlink;
+}
+
+export async function queueDeletedMedia(keys, storage, session) {
+  const queued = [];
+  if (!storage) return queued;
+  for (const { key, uploadId } of keys) {
+    if (managedMediaKey(key, storage) === key && await touchVideo(storage, key, session, true, uploadId)) {
+      queued.push(jobId(storage.bucket, key));
+    }
+  }
+  return queued;
 }
 
 export async function linkEpisodeVideoKeys(episodes, storage, session) {
@@ -44,18 +56,22 @@ export async function queueUnlinkedEpisodeVideos(before, after, storage, session
 
 function urlMatches(job) {
   const escaped = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return [job.key, ...job.bases.map((base) => new RegExp(`^${escaped(base + '/' + job.key)}(?:[?#]|$)`))];
+  const urls = [job.key, ...job.bases.map((base) => new RegExp(`^${escaped(base + '/' + job.key)}(?:[?#]|$)`))];
+  if (job.key.startsWith('artists/')) {
+    const name = escaped(job.key.slice('artists/'.length));
+    urls.push(new RegExp(`^(?:https?://[^/]+)?/api/artists/photos/${name}(?:[?#]|$)`));
+  }
+  return urls;
 }
 
 async function isStillLinked(job, session) {
   const urls = urlMatches(job);
-  const refs = [
-    { 'languages.videoFiles.videoKey': job.key }, { 'languages.videoFiles.videoUrl': { $in: urls } },
-    { rawVideoKey: job.key }, { videoKey_HD: job.key }, { videoKey_SD: job.key }, { videoUrl: { $in: urls } },
-  ];
-  // Keep links from soft-deleted episodes too so a restored episode can still play.
-  if (await mongoose.connection.collection('episodes').findOne({ $or: refs }, { session, projection: { _id: 1 } })) return true;
-  if (await mongoose.connection.collection('contents').findOne({ $or: refs }, { session, projection: { _id: 1 } })) return true;
+  const refs = recordMediaPaths.map((path) => ({ [path]: { $in: urls } }));
+  for (const name of ['episodes', 'contents', 'seasons', 'seasontrailers', 'trailers', 'banners', 'artists', 'genres', 'comingsoons']) {
+    if (await mongoose.connection.collection(name).findOne({
+      mediaCleanupRequested: { $ne: true }, $or: refs,
+    }, { session, projection: { _id: 1 } })) return true;
+  }
   return Boolean(await mongoose.connection.collection('movie_media_slots').findOne({
     $or: [{ 'asset.bucket': job.bucket, 'asset.key': job.key }, { 'upload.bucket': job.bucket, 'upload.key': job.key }],
   }, { session, projection: { _id: 1 } }));
@@ -65,6 +81,11 @@ async function deleteStoredVideo(job) {
   const versions = [];
   const markers = [];
   const signal = AbortSignal.timeout(12_000);
+  if (job.uploadId) {
+    await s3.send(new AbortMultipartUploadCommand({
+      Bucket: job.bucket, Key: job.key, UploadId: job.uploadId,
+    }), { abortSignal: signal }).catch((error) => { if (error.name !== 'NoSuchUpload') throw error; });
+  }
   let page;
   do {
     page = await s3.send(new ListObjectVersionsCommand({
@@ -85,9 +106,15 @@ async function deleteStoredVideo(job) {
           Quiet: true,
         },
       }), { abortSignal: signal });
-      if (result.Errors?.length) throw new Error('S3 did not remove every version.');
+      if (result.Errors?.length) {
+        const error = new Error(result.Errors.map(({ Code, Message }) => [Code, Message].filter(Boolean).join(' ')).join(' | '));
+        error.Code = result.Errors[0].Code;
+        error.$metadata = result.$metadata;
+        throw error;
+      }
     }
   }
+  return versions.length + markers.length;
 }
 
 export async function processEpisodeVideoCleanup(ids) {
@@ -95,14 +122,17 @@ export async function processEpisodeVideoCleanup(ids) {
   const query = { state: { $in: ['pending', 'deleting'] }, nextAttempt: { $lte: new Date() } };
   if (ids) query._id = { $in: ids };
   const due = await jobs.find(query).sort({ nextAttempt: 1 }).limit(25).toArray();
+  const deadline = Date.now() + 40_000;
   for (const candidate of due) {
+    if (Date.now() >= deadline) break;
     const job = await mongoose.connection.transaction(async (session) => {
       const current = await jobs.findOne({
         ...query, _id: candidate._id,
       }, { session });
       if (!current) return null;
-      if (current.state === 'pending' && await isStillLinked(current, session)) {
+      if (await isStillLinked(current, session)) {
         await jobs.updateOne({ _id: current._id }, { $set: { state: 'linked' } }, { session });
+        console.info('kept in s3 — still referenced', { bucket: current.bucket, key: current.key });
         return null;
       }
       await jobs.updateOne({ _id: current._id }, {
@@ -112,15 +142,21 @@ export async function processEpisodeVideoCleanup(ids) {
       return current;
     });
     if (!job) continue;
-    if (!managedEpisodeKey(job.key, job)) continue;
+    if (!managedMediaKey(job.key, job)) continue;
+    let removed;
     try {
-      await deleteStoredVideo(job);
-      await jobs.updateOne({ _id: job._id, state: 'deleting' }, { $set: { state: 'deleted', deletedAt: new Date() } });
+      removed = await deleteStoredVideo(job);
     } catch (error) {
-      console.error('[episode-video-cleanup]', error.name);
+      console.error('s3 deletion failed — retry queued', {
+        bucket: job.bucket, key: job.key, code: error.Code || error.name,
+        reason: error.message, requestId: error.$metadata?.requestId,
+      });
       await jobs.updateOne({ _id: job._id, state: 'deleting' }, {
         $set: { nextAttempt: new Date(Date.now() + Math.min(86_400_000, 60_000 * 2 ** Math.min(job.attempts, 11))) },
       });
+      continue;
     }
+    console.info(removed ? 'deleted from s3' : 'already absent from s3', { bucket: job.bucket, key: job.key, versions: removed });
+    await jobs.updateOne({ _id: job._id, state: 'deleting' }, { $set: { state: 'deleted', deletedAt: new Date() } });
   }
 }

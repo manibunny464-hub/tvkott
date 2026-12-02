@@ -3718,7 +3718,7 @@ function CategoriesView({ data, loading, refresh, notify }) {
   }
 
   async function handleDelete(id) {
-    if (!confirm("Delete this category?")) return;
+    if (!await showConfirm("Delete this category?", "Its image will be permanently deleted from S3 if it isn't shared.", "Delete")) return;
     try {
       const response = await fetch("/api/admin/categories", {
         method: "DELETE",
@@ -8061,7 +8061,7 @@ function MoviesView({ admin, data, loading, filters, setFilters, setPage, refres
   }
 
   async function remove(movie) {
-    if (!(await showConfirm(`Delete “${movie.title}”?`))) return;
+    if (!(await showConfirm(`Delete “${movie.title}”?`, "Its files will be permanently deleted from S3 if they aren't shared.", "Delete"))) return;
     try {
       await apiFetch(`/api/admin/movies/${movie._id}`, { method: "DELETE" });
       notify("Movie deleted");
@@ -8838,7 +8838,8 @@ function SeriesView({
   async function handleDelete(id) {
     const confirmed = await showConfirm(
       "Are you sure you want to delete this series?",
-      "This will also softly delete all of its seasons, episodes, banners, and associated references."
+      "This will delete its seasons and episodes and permanently remove their files from S3 if they aren't shared.",
+      "Delete"
     );
     if (!confirmed) return;
     try {
@@ -10437,7 +10438,9 @@ function SeasonsView({
 
   async function handleDelete(seasonId) {
     const confirmed = await showConfirm(
-      "Are you sure you want to delete this season and all its episodes?"
+      "Are you sure you want to delete this season and all its episodes?",
+      "Their files will be permanently deleted from S3 if they aren't shared.",
+      "Delete"
     );
     if (!confirmed) return;
     try {
@@ -11451,7 +11454,9 @@ function CompactVideoUploader({
           </span>
           <button
             type="button"
-            onClick={() => onFileChange(null)}
+            onClick={async () => {
+              if (await showConfirm("Delete this episode video?", "Save the episode to remove the file from S3 if it isn't shared.", "Delete")) onFileChange(null);
+            }}
             className="text-red-400 hover:text-red-600 p-0.5 rounded transition-colors"
             title="Remove"
           >
@@ -11743,7 +11748,8 @@ function CompactSubtitleUploader({ scope, activityDetails, langName, existingUrl
     setProgress(0);
   };
 
-  const handleRemove = () => {
+  const handleRemove = async () => {
+    if (!await showConfirm("Delete this subtitle?", "Save the episode to remove the file from S3 if it isn't shared.", "Delete")) return;
     onFileChange("");
     setStatus("idle");
   };
@@ -12485,7 +12491,8 @@ function EpisodesView({
   }
 
   async function handleDelete(episodeId) {
-    const confirmed = await showConfirm("Are you sure you want to delete this episode?");
+    const confirmed = await showConfirm("Are you sure you want to delete this episode?",
+      "Its files will be permanently deleted from S3 if they aren't shared.", "Delete");
     if (!confirmed) return;
     try {
       const url = `/api/admin/series/${selectedSeriesId}/seasons/${selectedSeasonId}/episodes/${episodeId}`;
@@ -17390,7 +17397,7 @@ function MovieTrailerEditor({ movie, row, onSaved, notify }) {
   }
 
   async function save(remove) {
-    if (remove && !(await showConfirm("Remove trailer?", "This removes the saved trailer for the selected language.", "Remove trailer"))) return;
+    if (remove && !(await showConfirm("Delete this trailer?", "Its S3 file will be deleted if it isn't shared.", "Delete"))) return;
     if (uploadScope(scope).getSnapshot().saving) return;
     setSaving(true);
     setError("");
@@ -17497,7 +17504,7 @@ function SeasonTrailerEditor({ seriesId, seasonId, title, seasonNumber, language
   }, [seriesId, seasonId, language]);
 
   async function change(remove = false) {
-    if (remove && !(await showConfirm("Remove season trailer?", `This removes the ${name} trailer for this season.`, "Remove trailer"))) return;
+    if (remove && !(await showConfirm("Delete this season trailer?", "Its S3 file will be deleted if it isn't shared.", "Delete"))) return;
     setSaving(true);
     setError("");
     try {
@@ -17786,7 +17793,7 @@ function BannersView({ admin, data, loading, setPage, refresh, notify }) {
   }
 
   async function remove(banner) {
-    if (await showConfirm(`Delete “${banner.title}” from banners?`)) {
+    if (await showConfirm(`Delete “${banner.title}” from banners?`, "Its image will be permanently deleted from S3 if it isn't shared.", "Delete")) {
       await saveAction(`/api/admin/banners/${banner._id}`, { method: "DELETE" }, "Banner deleted");
     }
   }
@@ -18904,6 +18911,13 @@ function ArtistsView({ data, loading, refresh, notify }) {
     setPhotoPreview(URL.createObjectURL(file));
   };
 
+  const removeArtistPhoto = async () => {
+    if (form.photo && !await showConfirm("Delete this photo?", "Save the artist to remove the photo from S3 if it isn't shared.", "Delete")) return;
+    setPhotoFile(null);
+    setPhotoPreview("");
+    setForm((prev) => ({ ...prev, photo: "" }));
+  };
+
   const handleCancel = () => {
     setEditing(null);
     setShowForm(false);
@@ -18978,7 +18992,7 @@ function ArtistsView({ data, loading, refresh, notify }) {
   };
 
   const handleDelete = async (artist) => {
-    if (!confirm(`Are you sure you want to delete ${artist.name}?`)) return;
+    if (!await showConfirm(`Delete ${artist.name}?`, "Their photo will be permanently deleted from S3 if it isn't shared.", "Delete")) return;
     try {
       const res = await fetch(`/api/artists/${artist._id || artist.id}`, {
         method: "DELETE",
@@ -19118,11 +19132,7 @@ function ArtistsView({ data, loading, refresh, notify }) {
                       {photoPreview && !submitting && (
                         <button
                           type="button"
-                          onClick={() => {
-                            setPhotoFile(null);
-                            setPhotoPreview("");
-                            setForm((prev) => ({ ...prev, photo: "" }));
-                          }}
+                          onClick={removeArtistPhoto}
                           className="absolute -top-1 -right-1 z-20 h-6 w-6 rounded-full bg-red-600 hover:bg-red-700 text-white shadow-md flex items-center justify-center transition-transform hover:scale-110 active:scale-95 cursor-pointer"
                           title="Remove photo"
                           aria-label="Remove photo"
@@ -19153,11 +19163,7 @@ function ArtistsView({ data, loading, refresh, notify }) {
                           type="button"
                           variant="ghost"
                           size="sm"
-                          onClick={() => {
-                            setPhotoFile(null);
-                            setPhotoPreview("");
-                            setForm((prev) => ({ ...prev, photo: "" }));
-                          }}
+                          onClick={removeArtistPhoto}
                           disabled={submitting}
                           className="text-red-500 hover:bg-red-500/10 hover:text-red-600 h-8 px-2 text-xs flex items-center gap-1"
                         >

@@ -1,5 +1,7 @@
 import { requireAdmin } from '@/lib/admin/auth';
-import { softDeletePatch } from '@/lib/admin/api';
+import { deleteAdminMedia, softDeleteMediaRecords } from '@/lib/admin/admin-media-deletion';
+import { DELETE as deleteMovie } from '../../movies/[id]/route';
+import { DELETE as deleteSeries } from '../../series/[id]/route';
 import { getVideoDetail, normalizeVideo } from '@/lib/admin/data';
 import dbConnect from '@/lib/db';
 import Content from '@/models/Content';
@@ -74,6 +76,11 @@ export async function DELETE(request, context) {
 
   const { id } = await context.params;
   await dbConnect();
-  await Content.findByIdAndUpdate(id, { $set: softDeletePatch() });
+  const content = await Content.findById(id).select('type').lean();
+  if (content?.type === 'movie') return deleteMovie(request, { params: { id } });
+  if (content?.type === 'series') return deleteSeries(request, { params: { id } });
+  await deleteAdminMedia(async (session) => ({
+    records: await softDeleteMediaRecords(Content, { _id: id, type: { $nin: ['movie', 'series'] } }, session),
+  }));
   return Response.json({ success: true });
 }

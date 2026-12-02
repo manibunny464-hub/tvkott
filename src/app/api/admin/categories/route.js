@@ -2,6 +2,7 @@ import { readBody, toBoolean } from '@/lib/admin/api';
 import { requireAdmin } from '@/lib/admin/auth';
 import { serialize } from '@/lib/admin/data';
 import { uploadFormFile } from '@/lib/admin/media';
+import { deleteAdminMedia } from '@/lib/admin/admin-media-deletion';
 import dbConnect from '@/lib/db';
 import Content from '@/models/Content';
 import Genre from '@/models/Genre';
@@ -105,6 +106,8 @@ export async function DELETE(request) {
 
   const { id } = await request.json();
   await dbConnect();
-  await Genre.findByIdAndDelete(id);
+  await deleteAdminMedia(async (session) => ({
+    records: [await Genre.findByIdAndDelete(id, { session }).lean()].filter(Boolean),
+  }));
   return Response.json({ success: true });
 }

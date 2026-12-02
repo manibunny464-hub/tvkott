@@ -1,11 +1,12 @@
 import { after } from 'next/server';
 import { requireAdmin } from '@/lib/admin/auth';
-import { readBody, softDeletePatch, toBoolean } from '@/lib/admin/api';
+import { readBody, toBoolean } from '@/lib/admin/api';
+import { deleteAdminMedia, softDeleteMediaRecords } from '@/lib/admin/admin-media-deletion';
 import { uploadFormFile } from '@/lib/admin/media';
 import { initialEpisodeUploadFields } from '@/lib/admin/transcoding';
 import { getMasterSettings } from '@/lib/admin/data';
-import { episodeVideoStorage } from '@/lib/admin/episode-video-keys';
-import { EpisodeVideoUnavailable, processEpisodeVideoCleanup, queueUnlinkedEpisodeVideos } from '@/lib/admin/episode-video-cleanup';
+import { episodeVideoStorage, managedEpisodeKey, recordMediaKeys } from '@/lib/admin/episode-video-keys';
+import { EpisodeVideoUnavailable, processEpisodeVideoCleanup, queueDeletedMedia, queueUnlinkedEpisodeVideos } from '@/lib/admin/episode-video-cleanup';
 import dbConnect from '@/lib/db';
 import Episode from '@/models/Episode';
 
@@ -136,6 +137,10 @@ export async function PUT(request, { params }) {
           session, returnDocument: 'after', runValidators: true,
         });
         const queued = await queueUnlinkedEpisodeVideos(before, updated, storage, session);
+        const retained = recordMediaKeys([updated], storage);
+        const removed = [...recordMediaKeys([before], storage)]
+          .filter((key) => !managedEpisodeKey(key, storage) && !retained.has(key));
+        queued.push(...await queueDeletedMedia(removed.map((key) => ({ key })), storage, session));
         return { episode: updated, queued };
       });
       episode = result.episode;
@@ -169,7 +174,9 @@ export async function DELETE(request, { params }) {
   try {
     const { id, seasonId, epId } = await params;
     await dbConnect();
-    await Episode.findOneAndUpdate({ _id: epId, seriesId: id, seasonId }, { $set: softDeletePatch() });
+    await deleteAdminMedia(async (session) => ({
+      records: await softDeleteMediaRecords(Episode, { _id: epId, seriesId: id, seasonId }, session),
+    }));
     return Response.json({ success: true });
   } catch (error) {
     console.error('[admin/episodes] DELETE error:', error);
