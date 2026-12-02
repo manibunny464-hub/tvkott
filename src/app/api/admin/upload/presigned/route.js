@@ -2,7 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { PutObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { requireAdmin } from '@/lib/admin/auth';
+import { isArtistPhotoType } from '@/lib/admin/artist-photos';
 import { getMasterSettings } from '@/lib/admin/data';
+import { cdnUrlForKey } from '@/lib/admin/media';
 import { videoContentType } from '@/lib/admin/video-format';
 import { s3UploadSigner } from '@/lib/s3';
 
@@ -28,9 +30,18 @@ export async function POST(request) {
         return Response.json({ success: false, message: 'Choose an MP4 or WebM trailer.' }, { status: 400 });
       }
     }
+    if (folder === 'artists') {
+      const { error } = await requireAdmin(request, 'content');
+      if (error) return error;
+      if (!isArtistPhotoType(contentType)) {
+        return Response.json({ success: false, message: 'Choose a supported image, such as JPEG, PNG or WebP.' }, { status: 400 });
+      }
+    }
 
     const settings = await getMasterSettings();
-    const bucketName = settings?.storage?.bucket || process.env.S3_BUCKET_NAME;
+    const bucketName = folder === 'artists'
+      ? process.env.S3_BUCKET_NAME
+      : settings?.storage?.bucket || process.env.S3_BUCKET_NAME;
 
     if (!bucketName) {
       return Response.json(
@@ -39,8 +50,9 @@ export async function POST(request) {
       );
     }
 
-    const cleanFilename = filename.replace(/[^a-zA-Z0-9.-]/g, '_');
-    const key = `${folder}/${folder === 'trailers' || folder === 'artists' ? randomUUID() : Date.now()}-${cleanFilename}`;
+    const cleanFilename = filename.replace(/[^a-zA-Z0-9.-]/g, '_').slice(0, folder === 'artists' ? 200 : undefined);
+    const prefix = folder === 'artists' ? 'posters/artists' : folder;
+    const key = `${prefix}/${folder === 'trailers' || folder === 'artists' ? randomUUID() : Date.now()}-${cleanFilename}`;
 
     const command = new PutObjectCommand({
       Bucket: bucketName,
@@ -50,6 +62,10 @@ export async function POST(request) {
 
     // Generate url valid for 15 minutes
     const uploadUrl = await getSignedUrl(s3UploadSigner, command, { expiresIn: 900 });
+
+    if (folder === 'artists') {
+      return Response.json({ success: true, uploadUrl, key, url: cdnUrlForKey(key, bucketName) });
+    }
 
     // Build public URL / CDN URL
     let publicUrl = '';
