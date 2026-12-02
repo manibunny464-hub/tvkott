@@ -116,6 +116,7 @@ import IssuesView from "./IssuesView";
 import SupportChatView from "./SupportChatView";
 import RichTextEditor from "./RichTextEditor";
 import MovieAssetWorkspace from "./movie-quality-uploads";
+import { videoContentType, videoFileAccept } from "@/lib/admin/video-format";
 import VideoUploadProgress from "./video-upload-progress";
 import SeriesPreview from "./series-preview";
 import MovieView from "./movie-view";
@@ -379,14 +380,27 @@ function readVideoDuration(file) {
 
     const video = document.createElement("video");
     const url = URL.createObjectURL(file);
+    const cleanup = () => {
+      window.clearTimeout(timeout);
+      video.onloadedmetadata = null;
+      video.onerror = null;
+      video.removeAttribute("src");
+      video.load();
+      URL.revokeObjectURL(url);
+    };
+    const timeout = window.setTimeout(() => {
+      cleanup();
+      resolve(0);
+    }, 5000);
 
     video.preload = "metadata";
     video.onloadedmetadata = () => {
-      URL.revokeObjectURL(url);
-      resolve(Math.round(video.duration || 0));
+      const duration = Number.isFinite(video.duration) ? Math.round(video.duration) : 0;
+      cleanup();
+      resolve(duration);
     };
     video.onerror = () => {
-      URL.revokeObjectURL(url);
+      cleanup();
       reject(new Error("Could not read video duration"));
     };
     video.src = url;
@@ -9787,7 +9801,7 @@ function createMultipartUpload(file, folder, onProgress) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         filename: file.name,
-        contentType: file.type,
+        contentType: folder === "episodes" ? videoContentType(file.name, file.type) : file.type,
         folder,
       }),
     });
@@ -11306,6 +11320,12 @@ function CompactVideoUploader({
   const inputRef = useRef(null);
 
   const uploadFile = async (file) => {
+    const contentType = videoContentType(file.name, file.type);
+    if (!contentType || !file.size) {
+      setStatus("error");
+      setErrorMsg("Choose a valid video file.");
+      return;
+    }
     setFileName(file.name);
     setFileSize(file.size);
     setStatus("uploading");
@@ -11329,7 +11349,7 @@ function CompactVideoUploader({
         key: result.key,
         size: file.size,
         duration,
-        type: file.type,
+        type: contentType,
       });
       setStatus("done");
     } catch (err) {
@@ -11538,7 +11558,7 @@ function CompactVideoUploader({
       <input
         ref={inputRef}
         type="file"
-        accept="video/*"
+        accept={videoFileAccept}
         id={`upload-${langName}-${quality}`}
         onChange={handleFileSelect}
         className="hidden"
@@ -13851,6 +13871,7 @@ function BulkEpisodesView({
   };
 
   const startUploadCell = (file, folder, onProgress) => {
+    const contentType = folder === "episodes" ? videoContentType(file.name, file.type) : file.type || "text/plain";
     if (folder === "subtitles" || file.size < 5 * 1024 * 1024) {
       let currentXhr = null;
       let cancelled = false;
@@ -13869,7 +13890,7 @@ function BulkEpisodesView({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             filename: file.name,
-            contentType: file.type,
+            contentType,
             folder,
           }),
         });
@@ -13900,7 +13921,7 @@ function BulkEpisodesView({
           xhr.onerror = () => reject(new Error("S3 upload failed"));
           xhr.onabort = () => reject(new Error("Upload cancelled"));
           xhr.open("PUT", data.uploadUrl);
-          xhr.setRequestHeader("Content-Type", file.type);
+          xhr.setRequestHeader("Content-Type", contentType);
           xhr.send(file);
         });
       })();
@@ -13912,6 +13933,10 @@ function BulkEpisodesView({
 
   const handleCellUpload = async (file, rowId, lang, type, quality) => {
     if (!file) return;
+    if (type === "video" && (!file.size || !videoContentType(file.name, file.type))) {
+      notify("Choose a valid video file.", "error");
+      return;
+    }
     if (!(activeSeries?.uploadLanguages?.includes(lang) ?? activeSeries?.localizations?.some((row) =>
       isLocalizationReady(row) && (row.language === lang || languagesList.some((option) => option.code === row.language && option.englishName === lang))))) {
       notify(`Save ${lang} title, description, poster, and banner in Series Details before uploading.`, "error");
@@ -13994,7 +14019,7 @@ function BulkEpisodesView({
               videoKey: result.key,
               fileSize: file.size,
               duration: 0,
-              mimeType: file.type,
+              mimeType: videoContentType(file.name, file.type),
             };
             if (fIdx > -1) files[fIdx] = fileObj;
             else files.push(fileObj);

@@ -1,5 +1,6 @@
 import { isLocalizationReady } from "@/lib/localization-readiness";
 import { normalizeMovieSubtitles } from '@/lib/admin/movie-subtitles';
+import { videoContentType, videoFileExtension } from '@/lib/admin/video-format';
 import {
   AbortMultipartUploadCommand, CompleteMultipartUploadCommand, CreateMultipartUploadCommand,
   GetObjectCommand, HeadObjectCommand, ListPartsCommand, UploadPartCommand,
@@ -8,7 +9,7 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { randomUUID } from 'node:crypto';
 import mongoose from 'mongoose';
 import Content from '@/models/Content';
-import s3 from '@/lib/s3';
+import s3, { s3UploadSigner } from '@/lib/s3';
 
 export const movieQualities = ['360p', '480p', '720p', '1080p', '2160p'];
 const MiB = 1024 * 1024;
@@ -208,12 +209,13 @@ export async function handleMovieMedia(movieId, admin, data) {
 
   if (action === 'start') {
     const { name, size, duration, fingerprint, contentType } = data;
+    const mimeType = videoContentType(name, contentType);
     if (typeof name !== 'string' || !name.trim() || name.length > 255 ||
         !Number.isSafeInteger(size) || size <= 0 || size > 5 * 1024 ** 4 ||
-        !Number.isSafeInteger(duration) || duration <= 0 ||
+        !Number.isSafeInteger(duration) || duration < 0 ||
         typeof fingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(fingerprint) ||
-        !['video/mp4', 'video/webm'].includes(contentType)) {
-      return respond('Choose a playable MP4 or WebM file with a detectable duration.', 400);
+        !mimeType) {
+      return respond('Choose a valid video file.', 400);
     }
 
     if (upload) {
@@ -244,8 +246,9 @@ export async function handleMovieMedia(movieId, admin, data) {
       return respond('Video storage is not configured.', 503);
     }
 
-    const key = `movies/${movieId}/${randomUUID()}.${contentType === 'video/mp4' ? 'mp4' : 'webm'}`;
-    const created = await s3.send(new CreateMultipartUploadCommand({ Bucket: bucket, Key: key, ContentType: contentType }));
+    const extension = videoFileExtension(name);
+    const key = `movies/${movieId}/${randomUUID()}${extension ? `.${extension}` : ''}`;
+    const created = await s3.send(new CreateMultipartUploadCommand({ Bucket: bucket, Key: key, ContentType: mimeType }));
     const minimumPartSize = size <= 48 * MiB ? 5 * MiB : 16 * MiB;
     const partSize = Math.max(minimumPartSize, Math.ceil(size / 10000 / MiB) * MiB);
     const pending = { owner, name, size, duration, fingerprint, bucket, key, awsId: created.UploadId, partSize };
@@ -270,7 +273,7 @@ export async function handleMovieMedia(movieId, admin, data) {
     if (!Number.isInteger(partNumber) || partNumber < 1 || partNumber > Math.ceil(upload.size / upload.partSize)) {
       return respond('Invalid upload part.', 400);
     }
-    const url = await getSignedUrl(s3, new UploadPartCommand({
+    const url = await getSignedUrl(s3UploadSigner, new UploadPartCommand({
       ...target, PartNumber: partNumber, ContentLength: expectedSize(upload, partNumber),
     }), { expiresIn: 900 });
     return success({ url });

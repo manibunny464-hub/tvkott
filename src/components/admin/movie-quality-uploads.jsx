@@ -1,6 +1,7 @@
 "use client";
 
 import { isLocalizationReady } from "@/lib/localization-readiness";
+import { videoContentType, videoFileAccept } from "@/lib/admin/video-format";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -81,12 +82,13 @@ function MovieQualityRow({ movieId, language, quality, current, onChange, readDu
     setStatus("Checking video…");
     let startedUpload = Boolean(current?.pending);
     try {
-      if (!["video/mp4", "video/webm"].includes(file.type)) throw new Error("Choose an MP4 or WebM video.");
-      const [duration, identity] = await Promise.all([readDuration(file), fingerprint(file)]);
+      const contentType = videoContentType(file.name, file.type);
+      if (!contentType || !file.size) throw new Error("Choose a valid video file.");
+      const [detectedDuration, identity] = await Promise.all([readDuration(file).catch(() => 0), fingerprint(file)]);
+      const duration = Number.isSafeInteger(detectedDuration) && detectedDuration > 0 ? detectedDuration : 0;
       signal.throwIfAborted();
-      if (!Number.isSafeInteger(duration) || duration <= 0) throw new Error("Could not detect this video's duration.");
       const { partSize, completedParts } = await request("start", quality, {
-        name: file.name, size: file.size, contentType: file.type, duration, fingerprint: identity,
+        name: file.name, size: file.size, contentType, duration, fingerprint: identity,
       });
       startedUpload = true;
       onChange({ language, quality, asset: current?.asset ?? null, pending: { name: file.name, size: file.size } });
@@ -176,7 +178,7 @@ function MovieQualityRow({ movieId, language, quality, current, onChange, readDu
   return <li className="grid grid-cols-[4rem_minmax(0,1fr)] border-t border-[var(--admin-border)] px-3 py-2">
     <strong className="pt-2 text-sm">{displayQuality}</strong>
     <div className="min-w-0 space-y-2">
-      <input ref={inputRef} hidden type="file" accept="video/mp4,video/webm" aria-label={`Select ${displayQuality} video`}
+      <input ref={inputRef} hidden type="file" accept={videoFileAccept} aria-label={`Select ${displayQuality} video`}
         onChange={(event) => { selectFiles(event.target.files); event.target.value = ""; }} />
       {selected && <div className="space-y-2 rounded-lg border border-[var(--admin-border)] px-3 py-2 text-sm">
         <div className="flex items-center gap-2">
@@ -329,7 +331,7 @@ export function MoviePreview({ movieId, entries, tracks, nameForLanguage, reques
           {loading && <p role="status" className="text-sm">Loading preview…</p>}
           {source && (
             <video ref={video} src={source} controls playsInline preload="metadata"
-              onLoadedMetadata={restorePlayback} className="tvk-wide-preview block rounded-lg" onError={() => setError("The video could not be played.")}>
+              onLoadedMetadata={restorePlayback} className="tvk-wide-preview block rounded-lg" onError={() => setError("The video was uploaded, but this browser could not play it.")}>
               {trackUrl && <track key={trackUrl} kind="subtitles" src={trackUrl} srcLang={chosenSubtitle}
                 label={nameForLanguage(chosenSubtitle)} default onLoad={(event) => { event.currentTarget.track.mode = "showing"; }} />}
             </video>

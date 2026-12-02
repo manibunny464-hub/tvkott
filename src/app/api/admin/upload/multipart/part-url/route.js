@@ -2,7 +2,7 @@ import { UploadPartCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { requireAdmin } from '@/lib/admin/auth';
 import { getMasterSettings } from '@/lib/admin/data';
-import s3 from '@/lib/s3';
+import { s3UploadSigner } from '@/lib/s3';
 
 export async function POST(request) {
   const { error } = await requireAdmin(request);
@@ -41,7 +41,7 @@ export async function POST(request) {
     });
 
     // Generate a presigned URL for this part upload (valid 15 minutes)
-    const signedUrl = await getSignedUrl(s3, command, { expiresIn: 900 });
+    const signedUrl = await getSignedUrl(s3UploadSigner, command, { expiresIn: 900 });
 
     return Response.json({
       success: true,

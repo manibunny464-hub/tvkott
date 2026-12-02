@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { CreateMultipartUploadCommand } from '@aws-sdk/client-s3';
 import { requireAdmin } from '@/lib/admin/auth';
 import { getMasterSettings } from '@/lib/admin/data';
+import { videoContentType } from '@/lib/admin/video-format';
 import s3 from '@/lib/s3';
 
 export async function POST(request) {
@@ -9,7 +10,8 @@ export async function POST(request) {
   if (error) return error;
 
   try {
-    const { filename, contentType, folder = 'uploads' } = await request.json();
+    const { filename, contentType: requestedType, folder = 'uploads' } = await request.json();
+    const contentType = folder === 'episodes' ? videoContentType(filename, requestedType) : requestedType;
 
     if (!filename || !contentType) {
       return Response.json(

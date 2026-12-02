@@ -1,24 +1,18 @@
 import { randomUUID } from 'node:crypto';
-import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { PutObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { requireAdmin } from '@/lib/admin/auth';
 import { getMasterSettings } from '@/lib/admin/data';
-import s3 from '@/lib/s3';
-
-// The browser supplies the photo body after signing. A checksum calculated
-// while signing the empty command would cause S3 to reject the upload.
-const artistPhotoSigner = new S3Client({
-  region: s3.config.region,
-  credentials: s3.config.credentials,
-  requestChecksumCalculation: 'WHEN_REQUIRED',
-});
+import { videoContentType } from '@/lib/admin/video-format';
+import { s3UploadSigner } from '@/lib/s3';
 
 export async function POST(request) {
   const { error } = await requireAdmin(request);
   if (error) return error;
 
   try {
-    const { filename, contentType, folder = 'uploads' } = await request.json();
+    const { filename, contentType: requestedType, folder = 'uploads' } = await request.json();
+    const contentType = folder === 'episodes' ? videoContentType(filename, requestedType) : requestedType;
 
     if (!filename || !contentType) {
       return Response.json(
@@ -55,7 +49,7 @@ export async function POST(request) {
     });
 
     // Generate url valid for 15 minutes
-    const uploadUrl = await getSignedUrl(folder === 'artists' ? artistPhotoSigner : s3, command, { expiresIn: 900 });
+    const uploadUrl = await getSignedUrl(s3UploadSigner, command, { expiresIn: 900 });
 
     // Build public URL / CDN URL
     let publicUrl = '';
