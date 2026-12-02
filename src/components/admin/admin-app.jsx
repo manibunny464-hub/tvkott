@@ -18577,6 +18577,14 @@ function ArtistsView({ data, loading, refresh, notify }) {
   const [photoFile, setPhotoFile] = useState(null);
   const [photoPreview, setPhotoPreview] = useState("");
   const [uploadProgress, setUploadProgress] = useState(0);
+  const [formError, setFormError] = useState("");
+  const [failedPhoto, setFailedPhoto] = useState("");
+
+  useEffect(() => {
+    if (photoPreview.startsWith("blob:")) {
+      return () => URL.revokeObjectURL(photoPreview);
+    }
+  }, [photoPreview]);
 
   // Filter/Search states
   const [searchTerm, setSearchTerm] = useState("");
@@ -18584,30 +18592,21 @@ function ArtistsView({ data, loading, refresh, notify }) {
   const [page, setPage] = useState(1);
   const itemsPerPage = 10;
 
-  useEffect(() => {
-    if (editing) {
-      setForm({
-        name: editing.name || "",
-        type: editing.type || "",
-        bio: editing.bio || "",
-        photo: editing.photo || "",
-      });
-      setPhotoPreview(editing.photo || "");
-      setPhotoFile(null);
-      setUploadProgress(0);
-      setShowForm(true);
-    } else {
-      setForm({
-        name: "",
-        type: "",
-        bio: "",
-        photo: "",
-      });
-      setPhotoPreview("");
-      setPhotoFile(null);
-      setUploadProgress(0);
-    }
-  }, [editing]);
+  function openForm(artist = null) {
+    setEditing(artist);
+    setForm({
+      name: artist?.name || "",
+      type: artist?.type || "",
+      bio: artist?.bio || "",
+      photo: artist?.photo || "",
+    });
+    setPhotoPreview(artist?.photo || "");
+    setPhotoFile(null);
+    setFailedPhoto("");
+    setFormError("");
+    setUploadProgress(0);
+    setShowForm(true);
+  }
 
   // Client-side search & filter
   const filteredArtists = artistsList.filter((artist) => {
@@ -18634,6 +18633,14 @@ function ArtistsView({ data, loading, refresh, notify }) {
   const handlePhotoChange = (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    e.target.value = "";
+    if (!file.type.startsWith("image/")) {
+      setFormError("Choose an image file for the artist photo.");
+      return;
+    }
+    setFormError("");
+    setFailedPhoto("");
+    setUploadProgress(0);
     setPhotoFile(file);
     setPhotoPreview(URL.createObjectURL(file));
   };
@@ -18649,8 +18656,13 @@ function ArtistsView({ data, loading, refresh, notify }) {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!form.name) return notify("Artist Name is required", "error");
-    if (!form.type) return notify("Artist Type is required", "error");
+    if (submitting) return;
+    if (!form.name.trim()) return setFormError("Artist name is required.");
+    if (!form.type) return setFormError("Artist type is required.");
+    if (photoFile && failedPhoto === photoPreview) {
+      return setFormError("This image could not be opened. Choose another image.");
+    }
+    setFormError("");
     setSubmitting(true);
 
     try {
@@ -18663,6 +18675,11 @@ function ArtistsView({ data, loading, refresh, notify }) {
           setUploadProgress(prog);
         });
         finalPhotoUrl = uploadResult.url;
+        const uploadedPhoto = new window.Image();
+        uploadedPhoto.src = finalPhotoUrl;
+        await uploadedPhoto.decode().catch(() => {
+          throw new Error("The photo uploaded, but its URL could not be opened. Check the image storage or CDN settings.");
+        });
       }
 
       const body = {
@@ -18683,7 +18700,7 @@ function ArtistsView({ data, loading, refresh, notify }) {
         body: JSON.stringify(body),
       });
 
-      const resData = await res.json();
+      const resData = await readJsonResponse(res);
       if (!res.ok || !resData.success) {
         throw new Error(resData.message || "Failed to save artist");
       }
@@ -18694,7 +18711,8 @@ function ArtistsView({ data, loading, refresh, notify }) {
       handleCancel();
       refresh();
     } catch (err) {
-      notify(err.message, "error");
+      setFormError(err.message);
+      setUploadProgress(0);
     } finally {
       setSubmitting(false);
     }
@@ -18732,10 +18750,7 @@ function ArtistsView({ data, loading, refresh, notify }) {
         {!showForm && (
           <Button
             type="button"
-            onClick={() => {
-              setEditing(null);
-              setShowForm(true);
-            }}
+            onClick={() => openForm()}
             className="flex items-center gap-1.5 font-bold"
           >
             <Plus size={16} /> Add Artist
@@ -18752,24 +18767,22 @@ function ArtistsView({ data, loading, refresh, notify }) {
         notify={notify}
       />
 
-      {/* Inline Form Section */}
-      {showForm && (
-        <Card className="mb-6 overflow-hidden border border-[var(--admin-border)] relative">
-          <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-[var(--admin-primary)] to-[var(--admin-accent)]" />
-          <CardHeader className="pb-2 pt-5">
-            <CardTitle className="text-base flex items-center gap-2">
-              <Plus size={16} className="text-[var(--admin-primary)]" />
-              <span>{editing ? "Edit Artist" : "Add New Artist"}</span>
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
+      <Dialog open={showForm} onOpenChange={(open) => {
+        if (!open && !submitting) handleCancel();
+      }}>
+        <DialogContent className="max-w-2xl text-[var(--admin-foreground)]">
+          <DialogHeader>
+            <DialogTitle>{editing ? "Edit Artist" : "Add New Artist"}</DialogTitle>
+          </DialogHeader>
+          <DialogBody>
             <form onSubmit={handleSubmit} className="space-y-4">
               <div className="grid gap-4 sm:grid-cols-2">
                 <div className="space-y-1.5">
-                  <label className="text-xs font-bold uppercase tracking-wider text-[var(--admin-muted)]">
+                  <label htmlFor="artist-name" className="text-xs font-bold uppercase tracking-wider text-[var(--admin-muted)]">
                     Artist Name
                   </label>
                   <Input
+                    id="artist-name"
                     type="text"
                     placeholder="Enter artist name..."
                     value={form.name}
@@ -18779,11 +18792,13 @@ function ArtistsView({ data, loading, refresh, notify }) {
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <label className="text-xs font-bold uppercase tracking-wider text-[var(--admin-muted)]">
+                  <label htmlFor="artist-type" className="text-xs font-bold uppercase tracking-wider text-[var(--admin-muted)]">
                     Artist Type
                   </label>
                   <Select
+                    id="artist-type"
                     value={form.type}
+                    className="[&_option]:bg-[var(--admin-surface)] [&_option]:text-[var(--admin-foreground)]"
                     onChange={(e) => setForm({ ...form, type: e.target.value })}
                     disabled={submitting}
                     required
@@ -18796,15 +18811,24 @@ function ArtistsView({ data, loading, refresh, notify }) {
                       <option value={editing.type}>{editing.type}</option>
                     )}
                   </Select>
+                  {typesError && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p role="alert" className="tvk-validation text-xs">{typesError}</p>
+                      <Button type="button" variant="outline" size="sm" onClick={() => setTypesRequest((value) => value + 1)}>
+                        Retry
+                      </Button>
+                    </div>
+                  )}
                 </div>
               </div>
 
               <div className="grid gap-4 sm:grid-cols-3">
                 <div className="sm:col-span-2 space-y-1.5">
-                  <label className="text-xs font-bold uppercase tracking-wider text-[var(--admin-muted)]">
+                  <label htmlFor="artist-bio" className="text-xs font-bold uppercase tracking-wider text-[var(--admin-muted)]">
                     Bio / Description
                   </label>
                   <Textarea
+                    id="artist-bio"
                     placeholder="Enter short biography..."
                     value={form.bio}
                     onChange={(e) => setForm({ ...form, bio: e.target.value })}
@@ -18819,10 +18843,11 @@ function ArtistsView({ data, loading, refresh, notify }) {
                   <div className="flex flex-col items-center gap-3 rounded-[8px] border border-dashed border-[var(--admin-border)] bg-[var(--admin-soft)]/20 p-3">
                     <div className="relative h-20 w-20 shrink-0">
                       <div className="h-full w-full overflow-hidden rounded-full border border-[var(--admin-border)] bg-[var(--admin-soft)]">
-                        {photoPreview ? (
+                        {photoPreview && failedPhoto !== photoPreview ? (
                           <img
                             src={photoPreview}
-                            alt="Preview"
+                            alt="Artist photo preview"
+                            onError={() => setFailedPhoto(photoPreview)}
                             className="h-full w-full object-cover"
                           />
                         ) : (
@@ -18847,6 +18872,11 @@ function ArtistsView({ data, loading, refresh, notify }) {
                         </button>
                       )}
                     </div>
+                    {photoPreview && failedPhoto === photoPreview && (
+                      <p className="text-center text-xs text-[var(--admin-muted)]">
+                        Photo unavailable. Choose a replacement image.
+                      </p>
+                    )}
 
                     <div className="flex items-center gap-2">
                       <label className="relative cursor-pointer rounded-[6px] border border-[var(--admin-border)] bg-[var(--admin-surface)] px-3 py-1.5 text-xs font-semibold hover:bg-[var(--admin-soft)] transition">
@@ -18890,6 +18920,7 @@ function ArtistsView({ data, loading, refresh, notify }) {
                 </div>
               </div>
 
+              {formError && <p role="alert" className="tvk-validation text-sm">{formError}</p>}
               <div className="flex justify-end gap-2 pt-2 border-t border-[var(--admin-border)]">
                 <Button
                   type="button"
@@ -18908,9 +18939,9 @@ function ArtistsView({ data, loading, refresh, notify }) {
                 </Button>
               </div>
             </form>
-          </CardContent>
-        </Card>
-      )}
+          </DialogBody>
+        </DialogContent>
+      </Dialog>
 
       {/* List Card */}
       <Card className="border border-[var(--admin-border)]">
@@ -18975,17 +19006,16 @@ function ArtistsView({ data, loading, refresh, notify }) {
                         className="hover:bg-[var(--admin-soft)]/20 transition-colors group"
                       >
                         <td className="px-4 py-3.5">
-                          <div className="h-10 w-10 shrink-0 overflow-hidden rounded-full border border-[var(--admin-border)] bg-[var(--admin-soft)]">
-                            {artist.photo ? (
+                          <div className="relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full border border-[var(--admin-border)] bg-[var(--admin-soft)] text-[var(--admin-muted)]">
+                            <User size={18} aria-hidden="true" />
+                            {artist.photo && (
                               <img
+                                key={artist.photo}
                                 src={artist.photo}
                                 alt=""
-                                className="h-full w-full object-cover"
+                                onError={(event) => { event.currentTarget.hidden = true; }}
+                                className="absolute inset-0 h-full w-full object-cover"
                               />
-                            ) : (
-                              <div className="h-full w-full flex items-center justify-center text-[var(--admin-muted)] bg-[var(--admin-soft)]">
-                                <User size={18} />
-                              </div>
                             )}
                           </div>
                         </td>
@@ -19000,7 +19030,7 @@ function ArtistsView({ data, loading, refresh, notify }) {
                             {typeByKey.get(artist.type)?.isActive === false ? " (inactive)" : ""}
                           </span>
                         </td>
-                        <td className="px-4 py-3.5 text-xs text-[var(--admin-muted)] max-w-md truncate">
+                        <td className="px-4 py-3.5 text-sm text-[var(--admin-foreground)] max-w-md break-words">
                           {artist.bio || "-"}
                         </td>
                         <td className="px-4 py-3.5 text-right flex justify-end gap-1.5">
@@ -19008,7 +19038,8 @@ function ArtistsView({ data, loading, refresh, notify }) {
                             variant="ghost"
                             size="icon"
                             className="h-8 w-8 text-[var(--admin-muted)] hover:text-[var(--admin-foreground)]"
-                            onClick={() => setEditing(artist)}
+                            onClick={() => openForm(artist)}
+                            aria-label={`Edit ${artist.name}`}
                             title="Edit"
                           >
                             <Pencil size={14} />
