@@ -8034,7 +8034,8 @@ function MovieEditor({ editing, media, subtitles, onSaved, notify, canEdit }) {
           subtitlesEnabled={subtitlePreference ?? editing.subtitlesEnabled ?? movieTracks.length > 0} onSubtitleToggle={setSubtitlePreference} onPublish={canEdit ? (language) => updatePublication("publish", language) : undefined}
           onLanguageAvailability={canEdit ? (language, active) => updatePublication("language-availability", language, active) : undefined}
           onSaveDraft={canEdit ? () => updatePublication("draft") : undefined} publishing={submitting}
-          readDuration={readVideoDuration} disabled={!canEdit} />
+          readDuration={readVideoDuration} disabled={!canEdit} confirmDelete={showConfirm}
+          onAssetDeleted={() => { setSavedAvailability(null); onSaved(); }} />
       )}
     </PageShell>
   );

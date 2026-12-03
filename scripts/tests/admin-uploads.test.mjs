@@ -222,6 +222,36 @@ test('a movie transfer resumes the same row, verifies once, and survives the edi
   assert.equal(listeners.has('beforeunload'), false);
 });
 
+test('permanent deletion requires confirmation and sends the selected quality and revision', async (t) => {
+  const { reload, load } = runtime();
+  const bg = reload();
+  const { MovieQualityRow, useMovieUploadEntries } = load(
+    source('movie-quality-uploads.jsx') + '\nexport { MovieQualityRow };',
+    { './background-uploads': bg, '@/components/ui/button': { Button: 'button' } },
+  );
+  const asset = { name: 'movie.mkv', size: 100, revision: 'e'.repeat(64) };
+  const pending = { name: 'replacement.mkv', size: 200 };
+  const sent = [];
+  let confirmed = false;
+  let refreshed = false;
+  t.mock.method(globalThis, 'fetch', async (_url, { body }) => {
+    sent.push(JSON.parse(body));
+    return Response.json({ success: true, pending });
+  });
+  const props = {
+    movieId: 'movie', language: 'te', quality: '720p', current: { asset, pending },
+    confirmDelete: async () => confirmed, onAssetDeleted: () => { refreshed = true; },
+  };
+  const remove = elements(MovieQualityRow(props), (node) => node.type === 'button' && node.props.children === 'Permanently delete')[0];
+  await remove.props.onClick();
+  assert.deepEqual(sent, []);
+  confirmed = true;
+  await remove.props.onClick();
+  assert.deepEqual(sent, [{ language: 'te', quality: '720p', revision: asset.revision, mediaAction: 'asset-delete' }]);
+  assert.deepEqual(useMovieUploadEntries('movie', []), [{ language: 'te', quality: '720p', asset: null, pending }]);
+  assert.equal(refreshed, true);
+});
+
 test('episode video and subtitle show independent progress, draft completion, and targeted actions', async () => {
   const { reload, load } = runtime();
   const bg = reload();

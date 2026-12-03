@@ -6,10 +6,11 @@ import {
   GetObjectCommand, HeadObjectCommand, ListPartsCommand, UploadPartCommand,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import mongoose from 'mongoose';
 import Content from '@/models/Content';
 import s3, { s3UploadSigner } from '@/lib/s3';
+import { deleteAdminMedia } from './admin-media-deletion';
 
 export const movieQualities = ['360p', '480p', '720p', '1080p', '2160p'];
 const MiB = 1024 * 1024;
@@ -18,11 +19,19 @@ const subtitles = () => mongoose.connection.collection('movie_subtitle_tracks');
 const respond = (message, status) => Response.json({ success: false, message }, { status });
 const success = (data = {}) => Response.json({ success: true, ...data });
 
+function assetRevision(asset) {
+  return createHash('sha256').update(JSON.stringify([asset.bucket, asset.key])).digest('hex');
+}
+
+function serializeAsset(asset) {
+  return asset ? { name: asset.name, size: asset.size, duration: asset.duration, revision: assetRevision(asset) } : null;
+}
+
 export async function getMovieMedia(movieId) {
   const records = await slots().find({ movieId }).sort({ language: 1, quality: 1 }).toArray();
   return records.map(({ language, quality, asset, upload }) => ({
     language, quality,
-    asset: asset ? { name: asset.name, size: asset.size, duration: asset.duration } : null,
+    asset: serializeAsset(asset),
     pending: upload ? { name: upload.name, size: upload.size } : null,
   }));
 }
@@ -144,6 +153,44 @@ async function publishMovie(movieId, language) {
     : respond('Movie details changed. Reload the studio and try again.', 409);
 }
 
+async function deleteMovieQuality(movieId, language, quality, revision) {
+  if (typeof revision !== 'string' || !/^[a-f0-9]{64}$/.test(revision)) {
+    return respond('Reload Video Assets before deleting this file.', 409);
+  }
+  const id = JSON.stringify([movieId, language, quality]);
+  const filter = { _id: movieId, type: 'movie', isDeleted: { $ne: true }, 'localizations.language': language };
+  return deleteAdminMedia(async (session) => {
+    const movie = await Content.findOne(filter)
+      .select('+primaryLanguage +publishedMovie +inactiveMovieLanguages +movieHiddenByLanguage').session(session).lean();
+    if (!movie) return { value: respond('Movie language not found.', 404) };
+    const slot = await slots().findOne({ _id: id }, { session });
+    if (!slot?.asset || assetRevision(slot.asset) !== revision) {
+      return { value: respond('This video changed. Reload Video Assets and confirm the current file.', 409) };
+    }
+
+    const published = movie.publishedMovie || [];
+    const removed = published.find((variant) => variant.language === language)?.files?.filter((file) => file.quality === quality) || [];
+    const variants = published.map((variant) => variant.language === language && removed.length
+      ? { ...variant, files: variant.files.filter((file) => file.quality !== quality) }
+      : variant).filter((variant) => variant.language !== language || !removed.length || variant.files.length);
+    const catalog = removed.length && (movie.isActive || movie.movieHiddenByLanguage)
+      ? await visibleMovieFields(movie, variants, movie.inactiveMovieLanguages || []) : {};
+
+    // Updating the movie also invalidates a publication computed before this deletion.
+    await Content.updateOne(filter, { $set: { ...catalog, publishedMovie: variants } }, { session });
+    if (slot.upload) {
+      await slots().updateOne({ _id: id }, { $unset: { asset: '' } }, { session });
+    } else {
+      await slots().deleteOne({ _id: id }, { session });
+    }
+    const assets = new Map([slot.asset, ...removed].map((asset) => [assetRevision(asset), asset]));
+    return {
+      slots: [...assets.values()].map((asset) => ({ asset })),
+      value: success({ pending: slot.upload ? { name: slot.upload.name, size: slot.upload.size } : null }),
+    };
+  });
+}
+
 export async function publishedMovieLanguages(content, canWatch) {
   const movie = await Content.findById(content._id).select('isActive +publishedMovie +inactiveMovieLanguages').lean();
   if (!movie?.isActive || !movie.publishedMovie) return null;
@@ -177,6 +224,7 @@ export async function handleMovieMedia(movieId, admin, data) {
   if (!mongoose.isObjectIdOrHexString(movieId) || typeof language !== 'string' || (!subtitleAction && !movieQualities.includes(quality))) {
     return respond('Choose a movie language and video quality.', 400);
   }
+  if (action === 'asset-delete') return deleteMovieQuality(movieId, language, quality, data.revision);
   const movie = await Content.findOne({
     _id: movieId, type: 'movie', isDeleted: { $ne: true }, 'localizations.language': language,
   }).select('subtitlesEnabled +localizations').lean();
@@ -314,7 +362,7 @@ export async function handleMovieMedia(movieId, admin, data) {
       $unset: { upload: '' },
     });
     if (!saved.matchedCount) return respond('The upload session changed. Reload the Movie Studio.', 409);
-    return success({ asset: { name, size, duration } });
+    return success({ asset: serializeAsset({ bucket, key, name, size, duration }) });
   }
 
   return respond('Unknown media action.', 400);

@@ -69,7 +69,7 @@ function MovieQualityUploads({ entries, highlightQuality, ...props }) {
   </section>;
 }
 
-function MovieQualityRow({ movieId, title, language, quality, current, readDuration, disabled, onPreview, highlighted, uploadFocus }) {
+function MovieQualityRow({ movieId, title, language, quality, current, readDuration, disabled, onPreview, highlighted, uploadFocus, confirmDelete, onAssetDeleted }) {
   const { jobs: store, entries } = movieUploadStore(movieId);
   const slot = JSON.stringify([language, quality]);
   const { file, busy, status, error, progress, controller } = useUploadStore(store)[slot] || {};
@@ -107,6 +107,28 @@ function MovieQualityRow({ movieId, title, language, quality, current, readDurat
   function updateEntry(asset, pending) {
     entries.set((all) => ({ ...all, [slot]: { language, quality, asset, pending } }));
   }
+  const latestEntry = () => entries.getSnapshot()[slot] || current;
+
+  async function deleteAsset() {
+    const asset = current?.asset;
+    if (!asset?.revision || disabled || store.getSnapshot()[slot]?.busy) return;
+    const confirmed = await confirmDelete(
+      `Permanently delete the ${displayQuality} video?`,
+      "This removes this quality from the editor and the published movie. S3 deletes files that are no longer referenced. If this is the last published quality for a language, that language stops playing.",
+      "Delete video",
+    );
+    if (!confirmed || store.getSnapshot()[slot]?.busy) return;
+    update({ busy: true, error: "" });
+    try {
+      const { pending } = await request("asset-delete", quality, { revision: asset.revision });
+      updateEntry(null, pending);
+      onAssetDeleted?.();
+    } catch (error) {
+      update({ error: error.message });
+    } finally {
+      update({ busy: false });
+    }
+  }
 
   function request(action, quality, body = {}, signal) {
     return mediaRequest(movieId, action, { ...body, language, quality }, signal);
@@ -136,7 +158,7 @@ function MovieQualityRow({ movieId, title, language, quality, current, readDurat
           name: file.name, size: file.size, contentType, duration, fingerprint: identity,
         });
         startedUpload = true;
-        updateEntry(current?.asset ?? null, { name: file.name, size: file.size });
+        updateEntry(latestEntry()?.asset ?? null, { name: file.name, size: file.size });
         signal.throwIfAborted();
         const parts = Array.from({ length: Math.ceil(file.size / partSize) }, (_, index) => index + 1);
         const sizeOf = (part) => Math.min(partSize, file.size - (part - 1) * partSize);
@@ -207,7 +229,7 @@ function MovieQualityRow({ movieId, title, language, quality, current, readDurat
     if (activityId) setUploadActivity(activityId, { status: "cancelling", error: "" });
     try {
       if (hasPending) await request("cancel", quality);
-      updateEntry(entries.getSnapshot()[slot]?.asset ?? current?.asset ?? null, null);
+      updateEntry(latestEntry()?.asset ?? null, null);
       update({ file: null, progress: null, status: "" });
       if (activityId) setUploadActivity(activityId, { status: "cancelled" });
     } catch (err) {
@@ -250,7 +272,11 @@ function MovieQualityRow({ movieId, title, language, quality, current, readDurat
           <span role="status" className="font-semibold text-emerald-700 dark:text-emerald-400">Uploaded</span>
           <p className="break-words" title={current.asset.name}>{current.asset.name} · {(current.asset.size / 1048576).toFixed(1)} MB</p>
         </div>
-        <Button type="button" size="sm" variant="outline" onClick={() => onPreview({ language, quality })}>Preview</Button>
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" size="sm" variant="outline" onClick={() => onPreview({ language, quality })}>Preview</Button>
+          {!disabled && current.asset.revision && <Button type="button" size="sm" variant="outline" disabled={busy}
+            className="tvk-validation" onClick={deleteAsset}>Permanently delete</Button>}
+        </div>
       </div>}
       {selected && <div className="space-y-2 rounded-lg border border-[var(--admin-border)] px-3 py-2 text-sm">
         {current?.asset && <p className="text-xs font-semibold text-[var(--admin-muted)]">Replacement upload</p>}
@@ -489,7 +515,7 @@ function MovieSubtitleLibrary({ movieId, title, language, languages, tracks, onC
   );
 }
 
-export default function MovieAssetWorkspace({ movie, section, entries, tracks, languages, onTrackChange, readDuration, disabled, subtitlesEnabled: enabled, onSubtitleToggle, onPublish, onSaveDraft, onLanguageAvailability, publishing }) {
+export default function MovieAssetWorkspace({ movie, section, entries, tracks, languages, onTrackChange, readDuration, disabled, subtitlesEnabled: enabled, onSubtitleToggle, onPublish, onSaveDraft, onLanguageAvailability, publishing, confirmDelete, onAssetDeleted }) {
   const uploadQuery = useSearchParams();
   const uploadLanguage = uploadQuery.get("uploadLanguage");
   const uploadQuality = uploadQuery.get("uploadQuality");
@@ -569,7 +595,7 @@ export default function MovieAssetWorkspace({ movie, section, entries, tracks, l
           uploadFocus={uploadFocus}
           entries={entries.filter((row) => row.language === current.language)}
           onPreview={(row) => setPreviewRequest({ language: row.language, quality: row.quality })}
-          readDuration={readDuration} disabled={disabled} /> : enabled ? (
+          readDuration={readDuration} disabled={disabled} confirmDelete={confirmDelete} onAssetDeleted={onAssetDeleted} /> : enabled ? (
           <MovieSubtitleLibrary key={current.language} movieId={movie._id} title={movie.title} language={current.language} languages={languages}
             tracks={tracks.filter((track) => track.language === current.language)}
             onChange={(code, track) => onTrackChange(current.language, code, track)} disabled={disabled} />

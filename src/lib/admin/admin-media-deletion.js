@@ -9,7 +9,7 @@ export async function deleteAdminMedia(work) {
   const settings = await getMasterSettings();
   const storage = episodeVideoStorage(settings?.storage);
   const environmentStorage = episodeVideoStorage();
-  const queued = await mongoose.connection.transaction(async (session) => {
+  const { queued, value } = await mongoose.connection.transaction(async (session) => {
     const result = await work(session);
     const ids = [];
     const records = result.records || [];
@@ -25,11 +25,12 @@ export async function deleteAdminMedia(work) {
         ids.push(...await queueDeletedMedia([{ key: media.key, uploadId: media.awsId }], target, session));
       }
     }
-    return ids;
+    return { queued: ids, value: result.value };
   });
   if (queued.length) after(() => processEpisodeVideoCleanup(queued)
     .catch((error) => console.error('s3 cleanup worker failed — retry queued', { reason: error.message })));
   else console.info('no s3 deletion queued', { reason: 'No new app-managed S3 objects were unlinked.' });
+  return value;
 }
 
 export async function softDeleteMediaRecords(model, filter, session) {

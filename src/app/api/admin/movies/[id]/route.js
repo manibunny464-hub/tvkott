@@ -99,11 +99,11 @@ export async function PUT(request, { params }) {
   if (data?.mediaAction !== undefined) {
     try {
       const result = await handleMovieMedia(id, admin, data);
-      if (result.ok && ['publish', 'draft', 'language-availability'].includes(data.mediaAction)) {
+      if (result.ok && ['publish', 'draft', 'language-availability', 'asset-delete'].includes(data.mediaAction)) {
         await writeAuditLog({ user: admin.email, role: admin.role,
           action: ({ publish: 'Published Movie Language', draft: 'Moved Movie to Draft',
-            'language-availability': 'Changed Movie Language Availability' })[data.mediaAction],
-          module: 'movies', entityId: id, newData: { language: data.language, active: data.active }, request });
+            'language-availability': 'Changed Movie Language Availability', 'asset-delete': 'Deleted Movie Video Quality' })[data.mediaAction],
+          module: 'movies', entityId: id, newData: { language: data.language, quality: data.quality, active: data.active }, request });
       }
       return result;
     } catch (error) {
