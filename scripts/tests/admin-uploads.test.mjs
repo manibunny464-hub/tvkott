@@ -4,6 +4,8 @@ import { test } from 'node:test';
 import ts from 'typescript';
 import * as activity from '../../src/components/admin/upload-activity.js';
 import { createPreviewCache } from '../../src/components/admin/movie-preview-cache.js';
+import { episodeFileRemoval } from '../../src/lib/admin/episode-file-removal.js';
+import { episodeVideoStorage, recordMediaKeys } from '../../src/lib/admin/episode-video-keys.js';
 
 const source = (file) => readFileSync(new URL(`../../src/components/admin/${file}`, import.meta.url), 'utf8');
 
@@ -66,6 +68,26 @@ test('Telugu displays consistently before and after the language list loads', ()
   assert.equal(activity.uploadLanguageName('te'), 'Telugu');
   assert.equal(activity.uploadLanguageName('te', [{ code: 'te', englishName: 'Telugu' }]), 'Telugu');
   assert.equal(activity.uploadLanguageName('Custom Language'), 'Custom Language');
+});
+
+test('episode file deletion matches the confirmed URL and leaves other qualities and languages intact', () => {
+  const te = {
+    language: 'te', subtitleFile: 'subtitles/te.vtt', audioFile: 'episodes/audio.mp3',
+    videoFiles: [{ quality: '720p', videoUrl: 'episodes/te720.mov' }, { quality: '1080p', videoUrl: 'episodes/te1080.mov' }],
+  };
+  const en = { language: 'en', videoFiles: [{ quality: '720p', videoUrl: 'episodes/en720.mov' }] };
+  const episode = { thumbnailUrl: 'episode-thumbnails/cover.jpg', languages: [te, en] };
+  assert.equal(episodeFileRemoval(episode, { kind: 'video', language: 'te', quality: '720p', url: 'episodes/stale.mov' }), null);
+  const patch = episodeFileRemoval(episode, { kind: 'video', language: 'te', quality: '720p', url: te.videoFiles[0].videoUrl });
+  assert.deepEqual(patch.languages[0].videoFiles, [te.videoFiles[1]]);
+  assert.equal(patch.languages[1], en);
+  assert.equal(episodeFileRemoval(episode, { kind: 'subtitle', language: 'te', url: te.subtitleFile }).languages[0].subtitleFile, '');
+  assert.equal(episodeFileRemoval(episode, { kind: 'audio', language: 'te', url: te.audioFile }).languages[0].audioFile, '');
+  assert.deepEqual(episodeFileRemoval(episode, { kind: 'thumbnail', url: episode.thumbnailUrl }), { thumbnailUrl: '' });
+  const storage = episodeVideoStorage({ bucket: 'test-bucket', region: 'ap-south-1' }, {});
+  const before = recordMediaKeys([episode], storage);
+  const retained = recordMediaKeys([{ ...episode, ...patch }], storage);
+  assert.deepEqual([...before].filter((key) => !retained.has(key)), ['episodes/te720.mov']);
 });
 
 test('preview switches share a signing request and refresh expired URLs', async (t) => {
