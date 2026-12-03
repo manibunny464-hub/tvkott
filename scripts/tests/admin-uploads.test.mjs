@@ -243,6 +243,56 @@ test('a movie transfer resumes the same row, verifies once, and survives the edi
   assert.equal(listeners.has('beforeunload'), false);
 });
 
+test('movie uploads batch signing and keep six PUTs running while skipping resumed parts', async (t) => {
+  const { reload, load } = runtime();
+  const bg = reload();
+  const { MovieQualityRow } = load(source('movie-quality-uploads.jsx') + '\nexport { MovieQualityRow };', {
+    './background-uploads': bg,
+    '@/lib/admin/video-format': { videoContentType: () => 'video/mp4' },
+  });
+  const signed = [];
+  const sent = [];
+  const transfers = [];
+  let completed = 0;
+  let peak = 0;
+  t.mock.method(globalThis, 'fetch', async (_url, { body }) => {
+    const input = JSON.parse(body);
+    if (input.mediaAction === 'start') return Response.json({ success: true, partSize: 1, completedParts: [1, 5] });
+    if (input.mediaAction === 'sign') {
+      assert.ok(input.partNumbers.length <= 12);
+      signed.push(input.partNumbers);
+      return Response.json({ success: true, parts: input.partNumbers.map((partNumber) => ({ partNumber, url: String(partNumber) })) });
+    }
+    completed++;
+    return Response.json({ success: true, asset: { name: 'movie.mp4', size: 20, duration: 32 } });
+  });
+  const originalXhr = globalThis.XMLHttpRequest;
+  globalThis.XMLHttpRequest = class {
+    upload = {};
+    open(_method, url) { this.part = Number(url); }
+    send() {
+      sent.push(this.part);
+      transfers.push(this);
+      peak = Math.max(peak, transfers.length);
+    }
+    finish() { this.status = 200; this.onload(); this.onloadend?.(); }
+  };
+  t.after(() => { globalThis.XMLHttpRequest = originalXhr; });
+  const row = MovieQualityRow({ movieId: 'movie', title: 'Movie', language: 'te', quality: '2160p', readDuration: async () => 32, onPreview() {} });
+  elements(row, (node) => node.type === 'input')[0].props.onChange({ target: { files: [new File(['x'.repeat(20)], 'movie.mp4')] } });
+  await waitFor(() => transfers.length === 6);
+  assert.equal(signed.length, 1);
+  for (let processed = 0; processed < 18; processed++) {
+    await waitFor(() => transfers.length > 0);
+    transfers.shift().finish();
+  }
+  await waitFor(() => bg.activeUploads.getSnapshot() === 0);
+  assert.equal(peak, 6);
+  assert.equal(signed.length, 2);
+  assert.deepEqual([...sent].sort((a, b) => a - b), Array.from({ length: 20 }, (_, index) => index + 1).filter((value) => value !== 1 && value !== 5));
+  assert.equal(completed, 1);
+});
+
 test('permanent deletion requires confirmation and sends the selected quality and revision', async (t) => {
   const { reload, load } = runtime();
   const bg = reload();

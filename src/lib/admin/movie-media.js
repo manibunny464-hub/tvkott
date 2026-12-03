@@ -328,7 +328,7 @@ export async function handleMovieMedia(movieId, admin, data) {
     const extension = videoFileExtension(name);
     const key = `movies/${movieId}/${randomUUID()}${extension ? `.${extension}` : ''}`;
     const created = await s3.send(new CreateMultipartUploadCommand({ Bucket: bucket, Key: key, ContentType: mimeType }));
-    const minimumPartSize = size <= 48 * MiB ? 5 * MiB : 16 * MiB;
+    const minimumPartSize = size <= 48 * MiB ? 5 * MiB : size < 256 * MiB ? 16 * MiB : 32 * MiB;
     const partSize = Math.max(minimumPartSize, Math.ceil(size / 10000 / MiB) * MiB);
     const pending = { owner, name, size, duration, fingerprint, bucket, key, awsId: created.UploadId, partSize };
     try {
@@ -348,14 +348,20 @@ export async function handleMovieMedia(movieId, admin, data) {
   const target = { Bucket: upload.bucket, Key: upload.key, UploadId: upload.awsId };
 
   if (action === 'sign') {
-    const { partNumber } = data;
-    if (!Number.isInteger(partNumber) || partNumber < 1 || partNumber > Math.ceil(upload.size / upload.partSize)) {
+    const batched = data.partNumbers !== undefined;
+    const parts = batched ? data.partNumbers : [data.partNumber];
+    const lastPart = Math.ceil(upload.size / upload.partSize);
+    if (!Array.isArray(parts) || !parts.length || parts.length > 12 || new Set(parts).size !== parts.length ||
+        parts.some((number) => !Number.isInteger(number) || number < 1 || number > lastPart)) {
       return respond('Invalid upload part.', 400);
     }
-    const url = await getSignedUrl(s3UploadSigner, new UploadPartCommand({
-      ...target, PartNumber: partNumber, ContentLength: expectedSize(upload, partNumber),
-    }), { expiresIn: 900 });
-    return success({ url });
+    const signed = await Promise.all(parts.map(async (partNumber) => ({
+      partNumber,
+      url: await getSignedUrl(s3UploadSigner, new UploadPartCommand({
+        ...target, PartNumber: partNumber, ContentLength: expectedSize(upload, partNumber),
+      }), { expiresIn: 900 }),
+    })));
+    return success(batched ? { parts: signed } : { url: signed[0].url });
   }
 
   if (action === 'cancel') {

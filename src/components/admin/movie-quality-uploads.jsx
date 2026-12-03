@@ -12,6 +12,8 @@ import { createUploadStore, findResumableUpload, setUploadActivity, trackBackgro
 import { movieUploadLink, uploadLanguageName } from "./upload-activity";
 
 const qualityOptions = ["360p", "480p", "720p", "1080p", "2160p"];
+const uploadConcurrency = 6;
+const signingBatchSize = uploadConcurrency * 2;
 const movieUploads = new Map();
 const emptyMovieUpload = { jobs: createUploadStore({}), entries: createUploadStore({}) };
 
@@ -190,15 +192,21 @@ function MovieQualityRow({ movieId, title, language, quality, current, readDurat
         signal.throwIfAborted();
         const parts = Array.from({ length: Math.ceil(file.size / partSize) }, (_, index) => index + 1);
         const sizeOf = (part) => Math.min(partSize, file.size - (part - 1) * partSize);
-        const remaining = parts.filter((part) => !completedParts.includes(part));
-        const initialBytes = completedParts.reduce((total, part) => total + sizeOf(part), 0);
+        const completed = new Set(completedParts);
+        const remaining = parts.filter((part) => !completed.has(part));
+        const initialBytes = [...completed].reduce((total, part) => total + sizeOf(part), 0);
         let uploaded = initialBytes;
         let cursor = 0;
         const started = performance.now();
         const inFlight = new Map();
+        const signedBatches = new Map();
+        let lastReport = -Infinity;
         function report() {
+          const now = performance.now();
+          if (now - lastReport < 200) return;
+          lastReport = now;
           const bytes = uploaded + [...inFlight.values()].reduce((total, value) => total + value, 0);
-          const speed = Math.max(0, (bytes - initialBytes) / Math.max((performance.now() - started) / 1000, 0.1));
+          const speed = Math.max(0, (bytes - initialBytes) / Math.max((now - started) / 1000, 0.1));
           update({ progress: {
             percent: Math.min(99, Math.floor(bytes * 100 / file.size)),
             speed, eta: speed > 0 ? Math.ceil((file.size - bytes) / speed) : null,
@@ -207,12 +215,34 @@ function MovieQualityRow({ movieId, title, language, quality, current, readDurat
         }
         report();
         update({ status: "Uploading…" });
+        function signBatch(start) {
+          if (!signedBatches.has(start)) {
+            const partNumbers = remaining.slice(start, start + signingBatchSize);
+            const signing = partNumbers.length === 1
+              ? request("sign", quality, { partNumber: partNumbers[0] }, signal)
+                .then(({ url }) => new Map([[partNumbers[0], url]]))
+              : request("sign", quality, { partNumbers }, signal)
+                .then(({ parts: signed }) => new Map(signed.map(({ partNumber, url }) => [partNumber, url])));
+            signedBatches.set(start, signing);
+          }
+          return signedBatches.get(start);
+        }
         async function sendParts() {
           while (cursor < remaining.length) {
-            const partNumber = remaining[cursor++];
+            const index = cursor++;
+            const partNumber = remaining[index];
             signal.throwIfAborted();
+            const batchStart = index - index % signingBatchSize;
+            const signing = signBatch(batchStart);
+            const nextBatch = batchStart + signingBatchSize;
+            if (index === nextBatch - uploadConcurrency && nextBatch < remaining.length) {
+              // Start fetching the next group while the current PUTs are still running.
+              void signBatch(nextBatch).catch(() => {});
+            }
+            if (index === Math.min(nextBatch, remaining.length) - 1) signedBatches.delete(batchStart);
             const offset = (partNumber - 1) * partSize;
-            const { url } = await request("sign", quality, { partNumber }, signal);
+            const url = (await signing).get(partNumber);
+            if (!url) throw new Error("A video part could not be signed. Resume to retry.");
             await uploadPart(url, file.slice(offset, offset + sizeOf(partNumber)), signal, (bytes) => {
               inFlight.set(partNumber, bytes);
               report();
@@ -222,7 +252,7 @@ function MovieQualityRow({ movieId, title, language, quality, current, readDurat
             report();
           }
         }
-        await Promise.all(Array.from({ length: Math.min(3, remaining.length) }, sendParts));
+        await Promise.all(Array.from({ length: Math.min(uploadConcurrency, remaining.length) }, sendParts));
         update({ progress: { percent: 99, speed: 0, eta: null }, status: "Verifying uploaded video…" });
         setUploadActivity(activityId, { status: "verifying" });
         const { asset } = await request("complete", quality);
