@@ -22,8 +22,8 @@ export async function POST(request) {
     if (folder === 'trailers') {
       const { error } = await requireAdmin(request, 'trailers');
       if (error) return error;
-      if (!['video/mp4', 'video/webm'].includes(contentType)) {
-        return Response.json({ success: false, message: 'Choose an MP4 or WebM trailer.' }, { status: 400 });
+      if (!contentType.startsWith('video/')) {
+        return Response.json({ success: false, message: 'Choose a valid video file.' }, { status: 400 });
       }
     }
 

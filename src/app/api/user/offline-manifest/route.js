@@ -35,7 +35,7 @@ export async function POST(request) {
     const file = variant?.videoFiles?.find(f => f.quality === quality);
     if (!file?.videoUrl) return fail('Selected video is unavailable.', 404);
     const url = new URL(file.videoUrl, process.env.CDN_URL || process.env.CLOUDFRONT_URL || request.url);
-    if (!/\.mp4$/i.test(url.pathname)) return fail('This title does not have an offline MP4 version.', 409);
+    if (!/\.(mp4|mkv|mov|webm|m4v|avi|3gp|ts)$/i.test(url.pathname)) return fail('This title does not have a downloadable video version.', 409);
     if (!['https:', 'http:'].includes(url.protocol)) return fail('Invalid video URL.', 422);
     const expiry = Math.min(now.getTime() + 7 * 86400000, subscription ? new Date(subscription.endDate).getTime() : Infinity);
     return Response.json({ success: true, download: { contentId, episodeId: episodeId || '', language, quality, videoUrl: url.href,

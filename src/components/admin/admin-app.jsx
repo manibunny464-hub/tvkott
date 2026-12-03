@@ -17162,7 +17162,7 @@ function MovieTrailerEditor({ movie, row, onSaved, notify }) {
       body.set("trailerAction", remove ? "remove" : "save");
       body.set("language", row.language);
       if (!remove) {
-        if (!["video/mp4", "video/webm"].includes(file?.type)) throw new Error("Choose an MP4 or WebM trailer.");
+        if (file && file.type && !file.type.startsWith("video/")) throw new Error("Choose a valid video file.");
         setUploadPercent(0);
         const asset = uploaded?.file === file ? uploaded : { ...await uploadToS3(file, "trailers", setUploadPercent), file };
         setUploaded(asset);
@@ -17187,7 +17187,7 @@ function MovieTrailerEditor({ movie, row, onSaved, notify }) {
 
   return <section className="space-y-3 border-t border-[var(--admin-border)] pt-4">
     <label className="block text-sm">Trailer video
-      <Input key={inputVersion} className="mt-1" type="file" accept="video/mp4,video/webm" disabled={saving}
+      <Input key={inputVersion} className="mt-1" type="file" accept="video/*,.mkv,.mov,.avi,.m4v,.flv,.wmv,.ts" disabled={saving}
         onChange={(event) => { setFile(event.target.files[0] ?? null); setUploaded(null); setUploadPercent(null); setError(""); }} />
     </label>
     {saving && uploadPercent !== null && <VideoUploadProgress percent={uploadPercent} label={uploadPercent === 100 ? "Saving trailer" : "Uploading"} />}
@@ -17279,7 +17279,7 @@ function SeasonTrailerEditor({ seriesId, seasonId, language, name, disabled, not
     <VideoUploadField key={uploadVersion} label={`${name} trailer video`} currentUrl={pending?.url || (trailer?.videoUrl ? `/api/admin/trailers/${trailer._id}/preview?revision=${encodeURIComponent(trailer.updatedAt || "")}` : null)}
       disabled={disabled || saving} onFileChange={setPending}
       onDirectUpload={async (file, progress) => {
-        if (!["video/mp4", "video/webm"].includes(file.type)) throw new Error("Choose an MP4 or WebM trailer.");
+        if (file.type && !file.type.startsWith("video/")) throw new Error("Choose a valid video file.");
         setPending(null);
         setUploading(true);
         try {
