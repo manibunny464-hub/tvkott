@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import ts from 'typescript';
 import * as activity from '../../src/components/admin/upload-activity.js';
+import { createPreviewCache } from '../../src/components/admin/movie-preview-cache.js';
 
 const source = (file) => readFileSync(new URL(`../../src/components/admin/${file}`, import.meta.url), 'utf8');
 
@@ -65,6 +66,29 @@ test('Telugu displays consistently before and after the language list loads', ()
   assert.equal(activity.uploadLanguageName('te'), 'Telugu');
   assert.equal(activity.uploadLanguageName('te', [{ code: 'te', englishName: 'Telugu' }]), 'Telugu');
   assert.equal(activity.uploadLanguageName('Custom Language'), 'Custom Language');
+});
+
+test('preview switches share a signing request and refresh expired URLs', async (t) => {
+  let now = 1000;
+  t.mock.method(Date, 'now', () => now);
+  const cache = createPreviewCache();
+  let calls = 0;
+  const load = async () => { calls++; return ['720p', '2160p']; };
+  const first = cache('movie:assets', load, 5000);
+  assert.equal(cache('movie:assets', load, 5000), first);
+  assert.deepEqual(await first, ['720p', '2160p']);
+  assert.equal(calls, 1);
+  now += 5001;
+  assert.notEqual(cache('movie:assets', load, 5000), first);
+  await cache('movie:assets', load, 5000);
+  assert.equal(calls, 2);
+});
+
+test('preview repairs transient errors and does not reuse a replaced subtitle', async () => {
+  const cache = createPreviewCache();
+  await assert.rejects(cache('movie:te:en:one', async () => { throw new Error('offline'); }, 5000), /offline/);
+  assert.equal(await cache('movie:te:en:one', async () => 'old captions', 5000), 'old captions');
+  assert.equal(await cache('movie:te:en:two', async () => 'new captions', 5000), 'new captions');
 });
 
 test('the browser reports confirmed S3 deletion and the actual failure reason separately', async (t) => {

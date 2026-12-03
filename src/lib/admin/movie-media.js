@@ -37,7 +37,7 @@ export async function getMovieMedia(movieId) {
 }
 
 export async function getMovieSubtitles(movieId) {
-  return subtitles().find({ movieId }, { projection: { _id: 0, language: 1, subtitleLanguage: 1, name: 1 } })
+  return subtitles().find({ movieId }, { projection: { _id: 0, language: 1, subtitleLanguage: 1, name: 1, revision: 1 } })
     .sort({ language: 1, subtitleLanguage: 1 }).toArray();
 }
 
@@ -57,10 +57,15 @@ async function handleSubtitle(movieId, language, action, data) {
   }
   const vtt = normalizeMovieSubtitles(name, text);
   if (!vtt) return respond('Choose a valid WebVTT or SRT subtitle file up to 512 KB.', 400);
+  const revision = randomUUID();
   await subtitles().updateOne({ _id }, {
-    $set: { movieId, language, subtitleLanguage, name, text: vtt },
+    $set: { movieId, language, subtitleLanguage, name, text: vtt, revision },
   }, { upsert: true });
-  return success({ subtitle: { language, subtitleLanguage, name } });
+  return success({ subtitle: { language, subtitleLanguage, name, revision } });
+}
+
+async function signMoviePreview(asset) {
+  return getSignedUrl(s3, new GetObjectCommand({ Bucket: asset.bucket, Key: asset.key }), { expiresIn: 900 });
 }
 
 async function readParts(upload) {
@@ -238,6 +243,18 @@ export async function publishedMovieLanguages(content, canWatch) {
 export async function handleMovieMedia(movieId, admin, data) {
   const { language, quality, mediaAction: action } = data;
   if (!mongoose.isObjectIdOrHexString(movieId)) return respond('Invalid movie.', 400);
+  if (action === 'preview-sources') {
+    const movie = await Content.findOne({ _id: movieId, type: 'movie', isDeleted: { $ne: true } }).select('+localizations').lean();
+    if (!movie) return respond('Movie not found.', 404);
+    const languages = (movie.localizations || []).map((row) => row.language);
+    const rows = await slots().find({ movieId, language: { $in: languages }, asset: { $exists: true } },
+      { projection: { language: 1, quality: 1, asset: 1 } }).toArray();
+    const sources = await Promise.all(rows.filter(({ asset }) => asset?.bucket && asset?.key)
+      .map(async ({ language, quality, asset }) => ({
+        language, quality, revision: assetRevision(asset), url: await signMoviePreview(asset),
+      })));
+    return Response.json({ success: true, sources }, { headers: { 'Cache-Control': 'private, no-store' } });
+  }
   if (action === 'language-availability') return setMovieLanguageAvailability(movieId, language, data.active);
   if (action === 'publish') return publishMovie(movieId, language);
   if (action === 'draft') {
@@ -281,8 +298,7 @@ export async function handleMovieMedia(movieId, admin, data) {
 
   if (action === 'preview') {
     if (!slot?.asset) return respond('No saved video is available.', 404);
-    const { bucket, key } = slot.asset;
-    const url = await getSignedUrl(s3, new GetObjectCommand({ Bucket: bucket, Key: key }), { expiresIn: 900 });
+    const url = await signMoviePreview(slot.asset);
     return success({ url });
   }
 

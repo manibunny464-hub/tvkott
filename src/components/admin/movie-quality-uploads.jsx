@@ -10,6 +10,7 @@ import { Clock, UploadCloud, Zap } from "lucide-react";
 import VideoUploadProgress from "./video-upload-progress";
 import { createUploadStore, findResumableUpload, setUploadActivity, trackBackgroundUpload, uploadScope, useUploadField, useUploadStore } from "./background-uploads";
 import { movieUploadLink, uploadLanguageName } from "./upload-activity";
+import { createPreviewCache } from "./movie-preview-cache";
 
 const qualityOptions = ["360p", "480p", "720p", "1080p", "2160p"];
 const uploadConcurrency = 6;
@@ -390,19 +391,27 @@ export function MoviePreview({ movieId, entries, tracks, nameForLanguage, reques
   const [source, setSource] = useState("");
   const [trackUrl, setTrackUrl] = useState("");
   const [error, setError] = useState("");
+  const [subtitleError, setSubtitleError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [buffering, setBuffering] = useState(false);
+  const [cachedPreview] = useState(createPreviewCache);
   const video = useRef(null);
   const resume = useRef(null);
+  const activeSource = useRef(null);
   const available = entries.filter((row) => row.asset);
   const languages = [...new Set(available.map((row) => row.language))];
   const chosenLanguage = languages.includes(language) ? language : languages.includes(preferredLanguage) ? preferredLanguage : languages[0];
   const videoOptions = available.filter((row) => row.language === chosenLanguage);
   const chosenQuality = videoOptions.some((row) => row.quality === quality) ? quality : videoOptions[0]?.quality;
-  const assetName = videoOptions.find((row) => row.quality === chosenQuality)?.asset.name;
+  const selectedAsset = videoOptions.find((row) => row.quality === chosenQuality)?.asset;
+  const assetRevision = selectedAsset?.revision;
+  const selection = JSON.stringify([movieId, chosenLanguage, chosenQuality, assetRevision || selectedAsset?.name]);
+  const sourceSet = JSON.stringify(available.map(({ language, quality, asset }) =>
+    JSON.stringify([language, quality, asset.revision || asset.name])).sort());
   const subtitleOptions = tracks.filter((track) => track.language === chosenLanguage);
-  const requestedSource = requested?.language === chosenLanguage && requested?.quality === chosenQuality ? requested : null;
   const chosenSubtitle = subtitleOptions.some((track) => track.subtitleLanguage === subtitle) ? subtitle : "";
 
+  useEffect(() => { if (preferredLanguage) setLanguage(preferredLanguage); }, [preferredLanguage]);
   useEffect(() => {
     if (requested) {
       setLanguage(requested.language);
@@ -411,48 +420,70 @@ export function MoviePreview({ movieId, entries, tracks, nameForLanguage, reques
   }, [requested]);
 
   useEffect(() => {
-    if (!chosenLanguage || !chosenQuality) return;
-    const aborter = new AbortController();
-    const current = video.current;
-    if (current && current.readyState > 0) resume.current = { seconds: current.currentTime, playing: !current.paused };
-    current?.pause();
-    setError("");
-    setLoading(true);
-    mediaRequest(movieId, "preview", { language: chosenLanguage, quality: chosenQuality }, aborter.signal).then((result) => {
-      if (!aborter.signal.aborted) setSource(result.url);
-    }).catch((error) => {
-      if (!aborter.signal.aborted) {
-        setSource("");
-        setError(error.message);
+    if (!chosenLanguage || !chosenQuality) {
+      activeSource.current = null;
+      resume.current = null;
+      setSource("");
+      setLoading(false);
+      setBuffering(false);
+      return;
+    }
+    let active = true;
+    const switching = activeSource.current?.selection !== selection;
+    setLoading(switching);
+    if (switching) setError("");
+    cachedPreview(JSON.stringify([movieId, sourceSet]), () => mediaRequest(movieId, "preview-sources", {}), 12 * 60_000).then(({ sources }) => {
+      if (!active) return;
+      const selected = sources.find((row) => row.language === chosenLanguage && row.quality === chosenQuality &&
+        (!assetRevision || row.revision === assetRevision));
+      if (!selected) throw new Error("This preview changed. Reload Video Assets and try again.");
+      // Uploading another quality refreshes the list without interrupting the current video.
+      if (activeSource.current?.selection === selection) return;
+      const current = video.current;
+      if (current && current.readyState > 0 && current.currentSrc === activeSource.current?.url) {
+        resume.current = { seconds: current.currentTime, playing: !current.paused };
       }
+      activeSource.current = { selection, url: selected.url };
+      setBuffering(true);
+      setSource(selected.url);
+    }).catch((error) => {
+      if (active && switching) setError(error.message);
     }).finally(() => {
-      if (!aborter.signal.aborted) setLoading(false);
+      if (active) setLoading(false);
     });
-    return () => aborter.abort();
-  }, [movieId, chosenLanguage, chosenQuality, assetName, requestedSource]);
+    return () => { active = false; };
+  }, [movieId, chosenLanguage, chosenQuality, assetRevision, selection, sourceSet, cachedPreview]);
 
-  const subtitleName = subtitleOptions.find((track) => track.subtitleLanguage === chosenSubtitle)?.name;
+  const subtitleTrack = subtitleOptions.find((track) => track.subtitleLanguage === chosenSubtitle);
+  const subtitleRevision = subtitleTrack?.revision || subtitleTrack?.name;
   useEffect(() => {
     setTrackUrl("");
+    setSubtitleError("");
     if (!chosenSubtitle) return;
-    const aborter = new AbortController();
+    let active = true;
     let url;
-    mediaRequest(movieId, "subtitle-read", { language: chosenLanguage, subtitleLanguage: chosenSubtitle }, aborter.signal)
+    cachedPreview(JSON.stringify([movieId, chosenLanguage, chosenSubtitle, subtitleRevision]), () =>
+      mediaRequest(movieId, "subtitle-read", { language: chosenLanguage, subtitleLanguage: chosenSubtitle }), 12 * 60_000)
       .then((result) => {
-        if (aborter.signal.aborted) return;
+        if (!active) return;
         url = URL.createObjectURL(new Blob([result.text], { type: "text/vtt" }));
         setTrackUrl(url);
       }).catch((error) => {
-        if (!aborter.signal.aborted) setError(error.message);
+        if (active) setSubtitleError(error.message);
       });
-    return () => { aborter.abort(); if (url) URL.revokeObjectURL(url); };
-  }, [movieId, chosenLanguage, chosenSubtitle, subtitleName]);
+    return () => { active = false; if (url) URL.revokeObjectURL(url); };
+  }, [movieId, chosenLanguage, chosenSubtitle, subtitleRevision, cachedPreview]);
 
-  function restorePlayback() {
+  function restorePlayback(event) {
+    const current = event.currentTarget;
+    if (current.currentSrc !== activeSource.current?.url) return;
     const previous = resume.current;
-    if (!previous || !video.current) return;
-    video.current.currentTime = Math.min(previous.seconds, video.current.duration || previous.seconds);
-    if (previous.playing) video.current.play().catch(() => {});
+    resume.current = null;
+    if (!previous?.playing) setBuffering(false);
+    if (!previous) return;
+    const end = Number.isFinite(current.duration) ? Math.max(0, current.duration - 0.1) : previous.seconds;
+    current.currentTime = Math.min(previous.seconds, end);
+    if (previous.playing) current.play().catch(() => {});
   }
 
   return (
@@ -481,10 +512,14 @@ export function MoviePreview({ movieId, entries, tracks, nameForLanguage, reques
               </select>
             </label>
           </div>
-          {loading && <p role="status" className="text-sm">Loading preview…</p>}
+          {(loading || buffering) && <p role="status" className="text-sm">{loading ? "Loading preview…" : "Buffering video…"}</p>}
           {source && (
             <video ref={video} src={source} controls playsInline preload="metadata"
-              onLoadedMetadata={restorePlayback} className="tvk-wide-preview block rounded-lg" onError={() => setError("The video was uploaded, but this browser could not play it.")}>
+              onLoadedMetadata={restorePlayback} onCanPlay={() => setBuffering(false)} onWaiting={() => setBuffering(true)}
+              className="tvk-wide-preview block rounded-lg" onError={() => {
+                setBuffering(false);
+                setError("The video was uploaded, but this browser could not play it.");
+              }}>
               {trackUrl && <track key={trackUrl} kind="subtitles" src={trackUrl} srcLang={chosenSubtitle}
                 label={nameForLanguage(chosenSubtitle)} default onLoad={(event) => { event.currentTarget.track.mode = "showing"; }} />}
             </video>
@@ -492,6 +527,7 @@ export function MoviePreview({ movieId, entries, tracks, nameForLanguage, reques
         </>
       ) : <p className="text-sm text-[var(--admin-muted)]">Upload a video quality to preview it here.</p>}
       {error && <p role="alert" className="tvk-validation text-sm">{error}</p>}
+      {subtitleError && <p role="alert" className="tvk-validation text-sm">{subtitleError}</p>}
     </section>
   );
 }

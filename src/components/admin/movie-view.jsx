@@ -66,7 +66,7 @@ export default function MovieView({ data, canEdit }) {
 
     <section aria-label="Full movie">
       <h2 className="mb-3 text-2xl font-semibold">Full Movie</h2>
-      <MoviePreview key={language} movieId={movie._id} entries={media} preferredLanguage={language}
+      <MoviePreview movieId={movie._id} entries={media} preferredLanguage={language}
         tracks={movie.subtitlesEnabled === false ? [] : subtitles} nameForLanguage={languageName} />
     </section>
 
