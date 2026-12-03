@@ -5,6 +5,31 @@ import { getMasterSettings } from '@/lib/admin/data';
 import { episodeVideoStorage, recordMediaKeys } from './episode-video-keys';
 import { processEpisodeVideoCleanup, queueDeletedMedia } from './episode-video-cleanup';
 
+export function transactionsUnavailable(error) {
+  return error?.code === 20 && /transaction numbers are only allowed/i.test(error.message || '');
+}
+
+export async function stageStandaloneMovieCleanup(assets) {
+  const settings = (await getMasterSettings())?.storage;
+  const ids = [];
+  for (const asset of assets) {
+    const storage = episodeVideoStorage({ ...settings, bucket: asset.bucket });
+    ids.push(...await queueDeletedMedia([asset], storage, undefined, {
+      standalone: true, nextAttempt: new Date(Date.now() + 300_000),
+    }));
+  }
+  return ids;
+}
+
+export async function startStandaloneMovieCleanup(ids) {
+  if (!ids.length) return;
+  await mongoose.connection.collection('episode_video_cleanup').updateMany(
+    { _id: { $in: ids }, state: 'pending' }, { $set: { nextAttempt: new Date() } },
+  );
+  after(() => processEpisodeVideoCleanup(ids)
+    .catch((error) => console.error('s3 cleanup worker failed — retry queued', { reason: error.message })));
+}
+
 export async function deleteAdminMedia(work) {
   const settings = await getMasterSettings();
   const storage = episodeVideoStorage(settings?.storage);

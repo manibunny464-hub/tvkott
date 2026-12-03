@@ -61,6 +61,27 @@ test('summaries count individual uploads across movies and seasons', () => {
   assert.equal(activity.uploadSummary([{ status: 'completed' }]), '');
 });
 
+test('Telugu displays consistently before and after the language list loads', () => {
+  assert.equal(activity.uploadLanguageName('te'), 'Telugu');
+  assert.equal(activity.uploadLanguageName('te', [{ code: 'te', englishName: 'Telugu' }]), 'Telugu');
+  assert.equal(activity.uploadLanguageName('Custom Language'), 'Custom Language');
+});
+
+test('the browser reports confirmed S3 deletion and the actual failure reason separately', async (t) => {
+  const { load, reload } = runtime();
+  const { logMovieCleanup } = load(source('movie-quality-uploads.jsx') + '\nexport { logMovieCleanup };',
+    { './background-uploads': reload() });
+  const info = t.mock.method(console, 'info', () => {});
+  const error = t.mock.method(console, 'error', () => {});
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ cleanup: [
+    { id: 'one', outcome: 'removed' }, { id: 'two', outcome: 'failed', reason: 'AccessDenied' },
+  ] }));
+  await logMovieCleanup('movie', ['one', 'two'], { quality: '480p' });
+  assert.ok(info.mock.calls.some(({ arguments: args }) => args[0] === 'deleted from s3'));
+  assert.ok(error.mock.calls.some(({ arguments: args }) =>
+    args[0] === 's3 deletion failed — retry queued' && args[1]?.reason === 'AccessDenied'));
+});
+
 test('movie, subtitle, episode, and bulk links encode the correct target', () => {
   const movie = new URL(activity.movieUploadLink('one', 'te', '2160p'), 'https://example.test');
   assert.equal(movie.pathname, '/admin/movies/one/edit');

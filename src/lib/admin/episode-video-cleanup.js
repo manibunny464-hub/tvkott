@@ -12,7 +12,7 @@ export class EpisodeVideoUnavailable extends Error {
   }
 }
 
-async function touchVideo(storage, key, session, unlink = false, uploadId) {
+async function touchVideo(storage, key, session, unlink = false, uploadId, options = {}) {
   const jobs = collection();
   const _id = jobId(storage.bucket, key);
   const job = await jobs.findOne({ _id }, { session });
@@ -20,23 +20,46 @@ async function touchVideo(storage, key, session, unlink = false, uploadId) {
     if (unlink) return false;
     throw new EpisodeVideoUnavailable();
   }
-  await jobs.updateOne({ _id }, {
-    $set: { bucket: storage.bucket, key, bases: storage.bases, state: unlink ? 'pending' : 'linked', nextAttempt: new Date(),
+  const filter = options.standalone
+    ? { _id, state: job?.state ?? { $exists: false }, ...(job ? { nextAttempt: job.nextAttempt } : {}) }
+    : { _id };
+  await jobs.updateOne(filter, {
+    $set: { bucket: storage.bucket, key, bases: storage.bases, state: unlink ? 'pending' : 'linked',
+      nextAttempt: options.nextAttempt || new Date(), ...(options.standalone ? { standalone: true } : {}),
       ...(uploadId ? { uploadId } : {}) },
+    $unset: { outcome: '', failureReason: '' },
     $setOnInsert: { attempts: 0 },
-  }, { session, upsert: true });
+  }, { session, upsert: !options.standalone || !job }).catch((error) => {
+    if (!options.standalone || error.code !== 11000) throw error;
+  });
   return unlink;
 }
 
-export async function queueDeletedMedia(keys, storage, session) {
+export async function queueDeletedMedia(keys, storage, session, options) {
   const queued = [];
   if (!storage) return queued;
   for (const { key, uploadId } of keys) {
-    if (managedMediaKey(key, storage) === key && await touchVideo(storage, key, session, true, uploadId)) {
+    if (managedMediaKey(key, storage) === key && await touchVideo(storage, key, session, true, uploadId, options)) {
       queued.push(jobId(storage.bucket, key));
     }
   }
   return queued;
+}
+
+async function claimStandalone(jobs, query) {
+  const job = await jobs.findOneAndUpdate(query, {
+    $set: { state: 'deleting', nextAttempt: new Date(Date.now() + 300_000) },
+    $inc: { attempts: 1 },
+  }, { returnDocument: 'before' });
+  if (!job) return null;
+  if (await isStillLinked(job)) {
+    await jobs.updateOne({ _id: job._id, state: 'deleting' }, {
+      $set: { state: 'pending', outcome: 'shared', nextAttempt: new Date(Date.now() + 86_400_000) },
+    });
+    console.info('kept in s3 — still referenced', { bucket: job.bucket, key: job.key });
+    return null;
+  }
+  return job;
 }
 
 export async function linkEpisodeVideoKeys(episodes, storage, session) {
@@ -125,13 +148,15 @@ export async function processEpisodeVideoCleanup(ids) {
   const deadline = Date.now() + 40_000;
   for (const candidate of due) {
     if (Date.now() >= deadline) break;
-    const job = await mongoose.connection.transaction(async (session) => {
+    const job = candidate.standalone
+      ? await claimStandalone(jobs, { ...query, _id: candidate._id })
+      : await mongoose.connection.transaction(async (session) => {
       const current = await jobs.findOne({
         ...query, _id: candidate._id,
       }, { session });
       if (!current) return null;
       if (await isStillLinked(current, session)) {
-        await jobs.updateOne({ _id: current._id }, { $set: { state: 'linked' } }, { session });
+        await jobs.updateOne({ _id: current._id }, { $set: { state: 'linked', outcome: 'shared' } }, { session });
         console.info('kept in s3 — still referenced', { bucket: current.bucket, key: current.key });
         return null;
       }
@@ -152,11 +177,15 @@ export async function processEpisodeVideoCleanup(ids) {
         reason: error.message, requestId: error.$metadata?.requestId,
       });
       await jobs.updateOne({ _id: job._id, state: 'deleting' }, {
-        $set: { nextAttempt: new Date(Date.now() + Math.min(86_400_000, 60_000 * 2 ** Math.min(job.attempts, 11))) },
+        $set: { outcome: 'failed', failureReason: String(error.message || error.name).slice(0, 1000),
+          nextAttempt: new Date(Date.now() + Math.min(86_400_000, 60_000 * 2 ** Math.min(job.attempts, 11))) },
       });
       continue;
     }
     console.info(removed ? 'deleted from s3' : 'already absent from s3', { bucket: job.bucket, key: job.key, versions: removed });
-    await jobs.updateOne({ _id: job._id, state: 'deleting' }, { $set: { state: 'deleted', deletedAt: new Date() } });
+    await jobs.updateOne({ _id: job._id, state: 'deleting' }, {
+      $set: { state: 'deleted', deletedAt: new Date(), outcome: removed ? 'removed' : 'absent' },
+      $unset: { failureReason: '' },
+    });
   }
 }

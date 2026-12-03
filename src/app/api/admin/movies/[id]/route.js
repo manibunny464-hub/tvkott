@@ -17,17 +17,35 @@ import TrendingItem from '@/models/TrendingItem';
 import BlockbusterItem from '@/models/BlockbusterItem';
 
 export async function GET(request, { params }) {
-  const { error } = await requireAdmin(request);
+  const query = new URL(request.url).searchParams;
+  const cleanupIds = query.getAll('cleanupId');
+  const { error } = cleanupIds.length ? await requireAdmin(request, ['super_admin', 'editor']) : await requireAdmin(request);
   if (error) return error;
 
   const { id } = await params;
+  if (cleanupIds.length) {
+    if (!mongoose.isObjectIdOrHexString(id) || cleanupIds.length > 4 || cleanupIds.some((entry) => {
+      try {
+        const pair = JSON.parse(entry);
+        return entry.length > 700 || !Array.isArray(pair) || pair.length !== 2 ||
+          !pair.every((part) => typeof part === 'string') || !pair[1].startsWith(`movies/${id}/`);
+      } catch { return true; }
+    })) return Response.json({ success: false, message: 'Invalid movie cleanup IDs.' }, { status: 400 });
+    await dbConnect();
+    const jobs = await mongoose.connection.collection('episode_video_cleanup').find(
+      { _id: { $in: cleanupIds } }, { projection: { outcome: 1, failureReason: 1 } },
+    ).toArray();
+    return Response.json({ success: true, cleanup: jobs.map(({ _id, outcome, failureReason }) => ({
+      id: _id, outcome, reason: failureReason,
+    })) });
+  }
   await dbConnect();
   const movie = await Content.findOne({ _id: id, type: 'movie', isDeleted: { $ne: true } }).select('+localizations +primaryLanguage +selectedLanguageCodes +publishedMovie +inactiveMovieLanguages +movieHiddenByLanguage').lean();
   if (!movie) return Response.json({ success: false, message: 'Movie not found' }, { status: 404 });
   const [media, subtitles] = await Promise.all([getMovieMedia(id), getMovieSubtitles(id)]);
   const { publishedMovie, ...details } = movie;
   const payload = { success: true, movie: { ...details, publishedLanguages: (publishedMovie || []).map((row) => row.language) }, media, subtitles };
-  if (new URL(request.url).searchParams.get('preview') === '1') {
+  if (query.get('preview') === '1') {
     payload.related = await Content.find({ _id: { $in: movie.movieIds || [] }, type: 'movie', isDeleted: { $ne: true } })
       .select('title posterUrl +primaryLanguage +localizations').lean();
   }
@@ -107,7 +125,8 @@ export async function PUT(request, { params }) {
       }
       return result;
     } catch (error) {
-      console.error("Movie media operation failed:", error.name);
+      console.error("Movie media operation failed", { action: data.mediaAction, name: error.name,
+        code: error.code, codeName: error.codeName, reason: error.message });
       return Response.json({ success: false, message: "Movie media request could not be completed. Try again." }, { status: 502 });
     }
   }

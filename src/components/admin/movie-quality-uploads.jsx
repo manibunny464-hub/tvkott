@@ -9,11 +9,35 @@ import { Input } from "@/components/ui/input";
 import { Clock, UploadCloud, Zap } from "lucide-react";
 import VideoUploadProgress from "./video-upload-progress";
 import { createUploadStore, findResumableUpload, setUploadActivity, trackBackgroundUpload, uploadScope, useUploadField, useUploadStore } from "./background-uploads";
-import { movieUploadLink } from "./upload-activity";
+import { movieUploadLink, uploadLanguageName } from "./upload-activity";
 
 const qualityOptions = ["360p", "480p", "720p", "1080p", "2160p"];
 const movieUploads = new Map();
 const emptyMovieUpload = { jobs: createUploadStore({}), entries: createUploadStore({}) };
+
+async function logMovieCleanup(movieId, cleanupIds, context) {
+  const pending = new Set(cleanupIds);
+  try {
+    for (let attempt = 0; attempt < 7 && pending.size; attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, 1000 * Math.min(attempt + 1, 4)));
+      const query = new URLSearchParams([...pending].map((id) => ["cleanupId", id]));
+      const response = await fetch(`/api/admin/movies/${movieId}?${query}`,
+        { cache: "no-store", signal: AbortSignal.timeout(5000) });
+      if (!response.ok) throw new Error(`Status request returned HTTP ${response.status}`);
+      const { cleanup } = await response.json();
+      for (const { id, outcome, reason } of cleanup) {
+        if (!pending.has(id) || !outcome) continue;
+        pending.delete(id);
+        if (outcome === "failed") console.error("s3 deletion failed — retry queued", { ...context, reason });
+        else console.info(outcome === "removed" ? "deleted from s3"
+          : outcome === "absent" ? "already absent from s3" : "kept in s3 — still referenced", context);
+      }
+    }
+    if (pending.size) console.info("s3 cleanup still queued", context);
+  } catch (error) {
+    console.warn("could not check s3 cleanup status", { ...context, reason: error.message });
+  }
+}
 
 function movieUploadStore(movieId) {
   if (typeof window === "undefined" || !movieId) return emptyMovieUpload;
@@ -120,11 +144,15 @@ function MovieQualityRow({ movieId, title, language, quality, current, readDurat
     if (!confirmed || store.getSnapshot()[slot]?.busy) return;
     update({ busy: true, error: "" });
     try {
-      const { pending } = await request("asset-delete", quality, { revision: asset.revision });
+      const { pending, cleanupIds } = await request("asset-delete", quality, { revision: asset.revision });
       updateEntry(null, pending);
+      const context = { movieId, language: uploadLanguageName(language), quality: displayQuality, file: asset.name };
+      console.info("video unlinked — s3 cleanup queued", context);
+      if (cleanupIds?.length) void logMovieCleanup(movieId, cleanupIds, context);
       onAssetDeleted?.();
     } catch (error) {
       update({ error: error.message });
+      console.error("video deletion request failed", { movieId, quality: displayQuality, reason: error.message });
     } finally {
       update({ busy: false });
     }
@@ -534,7 +562,7 @@ export default function MovieAssetWorkspace({ movie, section, entries, tracks, l
     if (previewRequest) previewAnchor.current?.scrollIntoView({ block: "nearest" });
   }, [previewRequest]);
   const current = variants.find((row) => row.language === selection) || variants.find((row) => row.language === movie.primaryLanguage) || variants[0];
-  const nameForLanguage = (code) => languages.find((option) => option.code === code)?.englishName || code;
+  const nameForLanguage = (code) => uploadLanguageName(code, languages);
 
   const ready = isLocalizationReady(current);
   const inactive = movie.inactiveMovieLanguages || [];

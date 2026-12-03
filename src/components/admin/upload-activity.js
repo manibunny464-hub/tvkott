@@ -1,5 +1,16 @@
 const terminal = new Set(["completed", "failed", "cancelled", "interrupted"]);
 const inFlight = new Set(["uploading", "verifying", "cancelling"]);
+const languageNames = new Intl.DisplayNames(["en"], { type: "language", fallback: "code" });
+
+export function uploadLanguageName(code, languages = []) {
+  const configured = languages.find((language) => language.code === code)?.englishName;
+  if (configured) return configured;
+  try {
+    return /^[a-z]{2,3}(?:[-_][a-z0-9]{2,8})*$/i.test(code) ? languageNames.of(code.replaceAll("_", "-")) : code;
+  } catch {
+    return code;
+  }
+}
 
 export const uploadIsFinished = (status) => terminal.has(status);
 
