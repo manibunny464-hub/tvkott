@@ -1,3 +1,4 @@
+import { viewerCatalogQuery } from '@/lib/seriesFilter';
 import { notFound } from 'next/navigation';
 import mongoose from 'mongoose';
 import dbConnect from '@/lib/db';
@@ -7,7 +8,7 @@ import { getMasterSettings } from '@/lib/admin/data';
 async function publishedContent(id) {
   if (!mongoose.isObjectIdOrHexString(id)) notFound();
   await dbConnect();
-  const content = await Content.findOne({ _id: id, isActive: true, isDeleted: { $ne: true } }).select('title description posterUrl thumbnailUrl releaseYear ageRating').lean();
+  const content = await Content.findOne(await viewerCatalogQuery({ _id: id, isActive: true, isDeleted: { $ne: true } })).select('title description posterUrl thumbnailUrl releaseYear ageRating').lean();
   if (!content) notFound();
   return content;
 }

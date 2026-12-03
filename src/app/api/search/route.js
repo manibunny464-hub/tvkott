@@ -1,3 +1,4 @@
+import { viewerCatalogQuery } from '@/lib/seriesFilter';
 import dbConnect from "@/lib/db";
 import { requireAuth } from "@/lib/authMiddleware";
 import Content from "@/models/Content";
@@ -154,7 +155,7 @@ export async function GET(request) {
       queryObj.language = { $in: preferredLangs };
     }
 
-    const results = await Content.find(queryObj, {
+    const results = await Content.find(await viewerCatalogQuery(queryObj), {
       _id: 1,
       title: 1,
       thumbnailUrl: 1,

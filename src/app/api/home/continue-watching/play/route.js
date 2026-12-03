@@ -2,7 +2,7 @@ import mongoose from "mongoose";
 import dbConnect from "@/lib/db";
 import { requireAuth } from "@/lib/authMiddleware";
 import User from "@/models/User";
-import Content from "@/models/Content";
+import { viewerSeriesHasVideos } from "@/lib/seriesFilter";
 import Episode from "@/models/Episode";
 import { getUserEntitlements, isQualityAllowed } from "@/lib/subscription/entitlementService";
 
@@ -63,8 +63,7 @@ export async function GET(request) {
 
     await dbConnect();
 
-    const series = await Content.exists({ _id: contentId, type: "series", isActive: true, isDeleted: { $ne: true } });
-    if (!series) return Response.json({ success: false, message: "Content not found" }, { status: 404 });
+    if (!await viewerSeriesHasVideos(contentId)) return Response.json({ success: false, message: "Content not found" }, { status: 404 });
 
     const dbUser = await User.findById(resolvedUser.userId).select("watchHistory").lean();
     if (!dbUser) return Response.json({ success: false, message: "User not found" }, { status: 401 });

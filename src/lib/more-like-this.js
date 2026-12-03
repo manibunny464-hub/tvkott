@@ -1,3 +1,4 @@
+import { viewerCatalogQuery } from '@/lib/seriesFilter';
 import Content from '@/models/Content';
 
 export async function validateRecommendations(input, type, sourceId) {
@@ -28,10 +29,10 @@ export async function validateRecommendations(input, type, sourceId) {
 export async function recommendationCards(lists, type, resolveUrl) {
   const ids = [...new Set(lists.flatMap((list) => (list ?? []).map(String)))];
   if (!ids.length) return new Map();
-  const titles = await Content.find({
+  const titles = await Content.find(await viewerCatalogQuery({
     _id: { $in: ids }, type, isActive: true, isDeleted: { $ne: true },
     isComingSoon: { $ne: true },
-  }).select('title posterUrl').lean();
+  })).select('title posterUrl').lean();
   const idField = type === 'movie' ? 'movieId' : 'seriesId';
   return new Map(titles.map((title) => {
     const id = String(title._id);

@@ -1,3 +1,4 @@
+import { viewerCatalogQuery } from '@/lib/seriesFilter';
 import dbConnect from '@/lib/db';
 import Genre from '@/models/Genre';
 import Content from '@/models/Content';
@@ -44,13 +45,13 @@ export async function GET(request, { params }) {
 
     const [rawContent, totalRaw] = await Promise.all([
       Content.find(
-        query,
+        await viewerCatalogQuery(query),
         { _id: 1, title: 1, thumbnailUrl: 1, type: 1, rating: 1, releaseYear: 1, language: 1 }
       )
         .skip(skip)
         .limit(limit)
         .lean(),
-      Content.countDocuments(query),
+      Content.countDocuments(await viewerCatalogQuery(query)),
     ]);
 
     const content = rawContent;

@@ -2,6 +2,9 @@ import { requireAdmin } from '@/lib/admin/auth';
 import { paginationMeta, parsePagination, readBody, toBoolean } from '@/lib/admin/api';
 import { uploadFormFile } from '@/lib/admin/media';
 import { initialEpisodeUploadFields } from '@/lib/admin/transcoding';
+import { getMasterSettings } from '@/lib/admin/data';
+import { episodeVideoKeys, episodeVideoStorage } from '@/lib/admin/episode-video-keys';
+import { EpisodeVideoUnavailable, linkEpisodeVideoKeys } from '@/lib/admin/episode-video-cleanup';
 import { dispatchNewEpisodeNotification } from '@/lib/notifications/episodeBroadcaster';
 import dbConnect from '@/lib/db';
 import Episode from '@/models/Episode';
@@ -19,6 +22,17 @@ function cleanEpisodeNumber(value) {
 
 function hasUploadedFile(file) {
   return Boolean(file && typeof file !== 'string' && Number(file.size || 0) > 0);
+}
+
+async function createEpisodeWithVideos(data) {
+  if (!data.languages?.length) return Episode.create(data);
+  const settings = await getMasterSettings();
+  const storage = episodeVideoStorage(settings?.storage);
+  if (!episodeVideoKeys(data, storage).size) return Episode.create(data);
+  return mongoose.connection.transaction(async (session) => {
+    await linkEpisodeVideoKeys([data], storage, session);
+    return new Episode(data).save({ session });
+  });
 }
 
 export async function GET(request, { params }) {
@@ -219,7 +233,7 @@ export async function POST(request, { params }) {
         transcodingStatus: 'live',
       };
       
-      const episode = await Episode.create(episodeData);
+      const episode = await createEpisodeWithVideos(episodeData);
       if (isActive) {
         dispatchNewEpisodeNotification(id, episode).catch((e) =>
           console.error('[episodes/route] Notification error:', e)
@@ -228,7 +242,7 @@ export async function POST(request, { params }) {
       return Response.json({ success: true, episode });
     } else {
       episodeData.transcodingStatus = 'live';
-      const episode = await Episode.create(episodeData);
+      const episode = await createEpisodeWithVideos(episodeData);
       if (isActive) {
         dispatchNewEpisodeNotification(id, episode).catch((e) =>
           console.error('[episodes/route] Notification error:', e)
@@ -237,6 +251,7 @@ export async function POST(request, { params }) {
       return Response.json({ success: true, episode });
     }
   } catch (error) {
+    if (error instanceof EpisodeVideoUnavailable) return validationResponse(error.message, {}, 409);
     console.error('[admin/episodes] POST error:', error);
     return Response.json(
       { success: false, message: error.message || 'Failed to save episode' },

@@ -4,7 +4,8 @@ import { getMovieMedia, getMovieSubtitles, handleMovieMedia } from '@/lib/admin/
 import { applyLanguageDraft, applyPrimaryLanguage, prepareLocalizations, saveTitleLanguage } from '@/lib/admin/localizations';
 import { uploadFormFile, verifiedTrailerUrl } from '@/lib/admin/media';
 import { requireAdmin, writeAuditLog } from '@/lib/admin/auth';
-import { readBody, softDeletePatch } from '@/lib/admin/api';
+import { readBody } from '@/lib/admin/api';
+import { deleteAdminMedia, deleteMovieMediaSlots, softDeleteMediaRecords } from '@/lib/admin/admin-media-deletion';
 import { buildContentPayload } from '@/lib/admin/content-payload';
 import { syncContentFlags } from '@/lib/admin/content-flags';
 import dbConnect from '@/lib/db';
@@ -16,17 +17,35 @@ import TrendingItem from '@/models/TrendingItem';
 import BlockbusterItem from '@/models/BlockbusterItem';
 
 export async function GET(request, { params }) {
-  const { error } = await requireAdmin(request);
+  const query = new URL(request.url).searchParams;
+  const cleanupIds = query.getAll('cleanupId');
+  const { error } = cleanupIds.length ? await requireAdmin(request, ['super_admin', 'editor']) : await requireAdmin(request);
   if (error) return error;
 
   const { id } = await params;
+  if (cleanupIds.length) {
+    if (!mongoose.isObjectIdOrHexString(id) || cleanupIds.length > 4 || cleanupIds.some((entry) => {
+      try {
+        const pair = JSON.parse(entry);
+        return entry.length > 700 || !Array.isArray(pair) || pair.length !== 2 ||
+          !pair.every((part) => typeof part === 'string') || !pair[1].startsWith(`movies/${id}/`);
+      } catch { return true; }
+    })) return Response.json({ success: false, message: 'Invalid movie cleanup IDs.' }, { status: 400 });
+    await dbConnect();
+    const jobs = await mongoose.connection.collection('episode_video_cleanup').find(
+      { _id: { $in: cleanupIds } }, { projection: { outcome: 1, failureReason: 1 } },
+    ).toArray();
+    return Response.json({ success: true, cleanup: jobs.map(({ _id, outcome, failureReason }) => ({
+      id: _id, outcome, reason: failureReason,
+    })) });
+  }
   await dbConnect();
   const movie = await Content.findOne({ _id: id, type: 'movie', isDeleted: { $ne: true } }).select('+localizations +primaryLanguage +selectedLanguageCodes +publishedMovie +inactiveMovieLanguages +movieHiddenByLanguage').lean();
   if (!movie) return Response.json({ success: false, message: 'Movie not found' }, { status: 404 });
   const [media, subtitles] = await Promise.all([getMovieMedia(id), getMovieSubtitles(id)]);
   const { publishedMovie, ...details } = movie;
   const payload = { success: true, movie: { ...details, publishedLanguages: (publishedMovie || []).map((row) => row.language) }, media, subtitles };
-  if (new URL(request.url).searchParams.get('preview') === '1') {
+  if (query.get('preview') === '1') {
     payload.related = await Content.find({ _id: { $in: movie.movieIds || [] }, type: 'movie', isDeleted: { $ne: true } })
       .select('title posterUrl +primaryLanguage +localizations').lean();
   }
@@ -65,7 +84,16 @@ async function saveMovieTrailer(id, data, formData, admin, request) {
     }
   }
 
-  const result = await Content.updateOne(filter, { $set: { 'localizations.$.trailerUrl': trailerUrl } });
+  let result;
+  if (removing) {
+    await deleteAdminMedia(async (session) => {
+      const movie = await Content.findOne(filter).select('+localizations').session(session).lean();
+      result = await Content.updateOne(filter, { $set: { 'localizations.$.trailerUrl': '' } }, { session });
+      return { records: [{ trailerUrl: movie?.localizations?.find((row) => row.language === language)?.trailerUrl }] };
+    });
+  } else {
+    result = await Content.updateOne(filter, { $set: { 'localizations.$.trailerUrl': trailerUrl } });
+  }
   if (!result.matchedCount) return fail('The movie language changed. Reload and retry.', 409);
   await writeAuditLog({ user: admin.email, role: admin.role, action: removing ? 'Removed Movie Trailer' : 'Saved Movie Trailer',
     module: 'trailers', entityId: id, newData: { language }, request });
@@ -89,15 +117,16 @@ export async function PUT(request, { params }) {
   if (data?.mediaAction !== undefined) {
     try {
       const result = await handleMovieMedia(id, admin, data);
-      if (result.ok && ['publish', 'draft', 'language-availability'].includes(data.mediaAction)) {
+      if (result.ok && ['publish', 'draft', 'language-availability', 'asset-delete'].includes(data.mediaAction)) {
         await writeAuditLog({ user: admin.email, role: admin.role,
           action: ({ publish: 'Published Movie Language', draft: 'Moved Movie to Draft',
-            'language-availability': 'Changed Movie Language Availability' })[data.mediaAction],
-          module: 'movies', entityId: id, newData: { language: data.language, active: data.active }, request });
+            'language-availability': 'Changed Movie Language Availability', 'asset-delete': 'Deleted Movie Video Quality' })[data.mediaAction],
+          module: 'movies', entityId: id, newData: { language: data.language, quality: data.quality, active: data.active }, request });
       }
       return result;
     } catch (error) {
-      console.error("Movie media operation failed:", error.name);
+      console.error("Movie media operation failed", { action: data.mediaAction, name: error.name,
+        code: error.code, codeName: error.codeName, reason: error.message });
       return Response.json({ success: false, message: "Movie media request could not be completed. Try again." }, { status: 502 });
     }
   }
@@ -167,11 +196,16 @@ export async function DELETE(request, { params }) {
 
   const { id } = await params;
   await dbConnect();
-  await Content.findOneAndUpdate({ _id: id, type: 'movie' }, { $set: softDeletePatch() });
-  await Banner.updateMany({ linkedContentId: id }, { $set: softDeletePatch() });
-  await ComingSoon.updateMany({ linkedContentId: id }, { $set: softDeletePatch() });
-  await TrendingItem.deleteMany({ contentId: id });
-  await BlockbusterItem.deleteMany({ contentId: id });
+  await deleteAdminMedia(async (session) => {
+    const records = await softDeleteMediaRecords(Content, { _id: id, type: 'movie' }, session);
+    if (!records.length) return { records };
+    records.push(...await softDeleteMediaRecords(Banner, { linkedContentId: id }, session));
+    records.push(...await softDeleteMediaRecords(ComingSoon, { linkedContentId: id }, session));
+    const slots = await deleteMovieMediaSlots(id, session);
+    await TrendingItem.deleteMany({ contentId: id }, { session });
+    await BlockbusterItem.deleteMany({ contentId: id }, { session });
+    return { records, slots };
+  });
 
   return Response.json({ success: true });
 }

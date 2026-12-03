@@ -3,7 +3,8 @@ import Language from '@/models/Language';
 import { isLocalizationReady } from '@/lib/localization-readiness';
 import { applyLanguageDraft, applyPrimaryLanguage, prepareLocalizations, saveTitleLanguage, studioLanguageOptions } from '@/lib/admin/localizations';
 import { requireAdmin, writeAuditLog } from '@/lib/admin/auth';
-import { readBody, softDeletePatch } from '@/lib/admin/api';
+import { readBody } from '@/lib/admin/api';
+import { deleteAdminMedia, softDeleteMediaRecords } from '@/lib/admin/admin-media-deletion';
 import { buildContentPayload } from '@/lib/admin/content-payload';
 import { syncContentFlags } from '@/lib/admin/content-flags';
 import dbConnect from '@/lib/db';
@@ -201,14 +202,21 @@ export async function DELETE(request, { params }) {
   const oldSeries = await Content.findOne({ _id: id, type: 'series' }).lean();
   if (!oldSeries) return Response.json({ success: false, message: 'Series not found' }, { status: 404 });
 
-  // Cascade soft delete / cleanup
-  await Content.findOneAndUpdate({ _id: id, type: 'series' }, { $set: softDeletePatch() });
-  await Season.updateMany({ seriesId: id }, { $set: softDeletePatch() });
-  await Episode.updateMany({ seriesId: id }, { $set: softDeletePatch() });
-  await Banner.updateMany({ linkedContentId: id }, { $set: softDeletePatch() });
-  await ComingSoon.updateMany({ linkedContentId: id }, { $set: softDeletePatch() });
-  await TrendingItem.deleteMany({ contentId: id });
-  await BlockbusterItem.deleteMany({ contentId: id });
+  await deleteAdminMedia(async (session) => {
+    const records = await softDeleteMediaRecords(Content, { _id: id, type: 'series' }, session);
+    if (!records.length) return { records };
+    for (const model of [Season, Episode]) {
+      records.push(...await softDeleteMediaRecords(model, { seriesId: id }, session));
+    }
+    records.push(...await SeasonTrailer.find({ seriesId: id }).session(session).lean());
+    await SeasonTrailer.deleteMany({ seriesId: id }, { session });
+    for (const model of [Banner, ComingSoon]) {
+      records.push(...await softDeleteMediaRecords(model, { linkedContentId: id }, session));
+    }
+    await TrendingItem.deleteMany({ contentId: id }, { session });
+    await BlockbusterItem.deleteMany({ contentId: id }, { session });
+    return { records };
+  });
 
   // Write audit log
   await writeAuditLog({

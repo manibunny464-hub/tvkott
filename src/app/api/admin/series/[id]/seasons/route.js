@@ -1,6 +1,6 @@
 import mongoose from 'mongoose';
 import { requireAdmin, writeAuditLog } from '@/lib/admin/auth';
-import { softDeletePatch } from '@/lib/admin/api';
+import { deleteAdminMedia, softDeleteMediaRecords } from '@/lib/admin/admin-media-deletion';
 import dbConnect from '@/lib/db';
 import Content from '@/models/Content';
 import { validateRecommendations } from '@/lib/more-like-this';
@@ -253,12 +253,17 @@ export async function DELETE(request, { params }) {
   const { seasonId } = await request.json();
   await dbConnect();
 
-  // Cascade soft delete to Episodes
-  await Episode.updateMany({ seasonId }, { $set: softDeletePatch() });
-
   const oldSeason = await Season.findOne({ _id: seasonId, seriesId: id }).lean();
-
-  await Season.findOneAndUpdate({ _id: seasonId, seriesId: id }, { $set: softDeletePatch() });
+  if (!oldSeason) return Response.json({ success: false, message: 'Season not found' }, { status: 404 });
+  await deleteAdminMedia(async (session) => {
+    const filter = { seasonId, seriesId: id };
+    const records = await softDeleteMediaRecords(Season, { _id: seasonId, seriesId: id }, session);
+    if (!records.length) return { records };
+    records.push(...await softDeleteMediaRecords(Episode, filter, session));
+    records.push(...await SeasonTrailer.find(filter).session(session).lean());
+    await SeasonTrailer.deleteMany(filter, { session });
+    return { records };
+  });
 
   const totalSeasons = await Season.countDocuments({ seriesId: id, isDeleted: { $ne: true } });
   await Content.findByIdAndUpdate(id, { $set: { totalSeasons } });

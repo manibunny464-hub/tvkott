@@ -6,6 +6,7 @@ import Episode from '@/models/Episode';
 import Content from '@/models/Content';
 import Season from '@/models/Season';
 import User from '@/models/User';
+import { viewerCatalogQuery } from '@/lib/seriesFilter';
 
 // GET /api/user/downloads: Retrieve all downloads for the authenticated user
 export async function GET(request) {
@@ -16,6 +17,7 @@ export async function GET(request) {
 
   try {
     await dbConnect();
+    const visibleSeries = await viewerCatalogQuery({ type: 'series', isActive: true, isDeleted: { $ne: true } });
 
     // Fetch user's downloads, sorting by newest first
     const downloads = await Download.find({ userId })
@@ -26,6 +28,7 @@ export async function GET(request) {
           {
             path: 'seriesId',
             select: 'title description thumbnailUrl posterUrl horizontalPoster verticalPoster',
+            match: visibleSeries,
           },
           {
             path: 'seasonId',
@@ -40,7 +43,7 @@ export async function GET(request) {
     const seriesMap = new Map();
 
     for (const d of downloads) {
-      if (!d.episodeId || d.episodeId.isDeleted) continue;
+      if (!d.episodeId?.seriesId || d.episodeId.isDeleted) continue;
       const ep = d.episodeId;
       const series = ep.seriesId || null;
       const season = ep.seasonId || null;

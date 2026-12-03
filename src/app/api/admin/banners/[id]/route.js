@@ -1,6 +1,7 @@
+import { deleteAdminMedia, softDeleteMediaRecords } from '@/lib/admin/admin-media-deletion';
 import { validateBannerFields } from '@/lib/admin/banner-fields';
 import { requireAdmin } from '@/lib/admin/auth';
-import { optionalObjectId, readBody, softDeletePatch, toBoolean } from '@/lib/admin/api';
+import { optionalObjectId, readBody, toBoolean } from '@/lib/admin/api';
 import { uploadFormFile } from '@/lib/admin/media';
 import dbConnect from '@/lib/db';
 import Banner from '@/models/Banner';
@@ -75,12 +76,12 @@ export async function DELETE(request, { params }) {
   const { id } = await params;
   await dbConnect();
 
-  const banner = await Banner.findById(id).lean();
-  if (banner && banner.linkedContentId) {
-    // Turn off isFeatured on the referenced content
-    await Content.findByIdAndUpdate(banner.linkedContentId, { $set: { isFeatured: false } });
-  }
-
-  await Banner.findByIdAndUpdate(id, { $set: softDeletePatch() });
+  await deleteAdminMedia(async (session) => {
+    const records = await softDeleteMediaRecords(Banner, { _id: id }, session);
+    if (records[0]?.linkedContentId) {
+      await Content.findByIdAndUpdate(records[0].linkedContentId, { $set: { isFeatured: false } }, { session });
+    }
+    return { records };
+  });
   return Response.json({ success: true });
 }

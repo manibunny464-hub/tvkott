@@ -1,3 +1,4 @@
+import { deleteAdminMedia } from '@/lib/admin/admin-media-deletion';
 import { requireAdmin } from '@/lib/admin/auth';
 import dbConnect from '@/lib/db';
 import SeasonTrailer from '@/models/SeasonTrailer';
@@ -63,6 +64,8 @@ export async function DELETE(request, { params }) {
 
   const { id } = await params;
   await dbConnect();
-  await SeasonTrailer.findByIdAndDelete(id);
+  await deleteAdminMedia(async (session) => ({
+    records: [await SeasonTrailer.findByIdAndDelete(id, { session }).lean()].filter(Boolean),
+  }));
   return Response.json({ success: true });
 }

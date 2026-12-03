@@ -1,3 +1,4 @@
+import { getValidSeriesIds, viewerCatalogQuery } from '@/lib/seriesFilter';
 import dbConnect from "@/lib/db";
 import { getMasterSettings } from "@/lib/admin/data";
 import presentationDefaults from "@/lib/mobile-presentation.json";
@@ -12,7 +13,7 @@ import { getVisibleBanners } from "@/lib/banners";
 import { getUserPreferredLanguages } from "@/lib/userLanguages";
 
 // Fetch trending content
-async function fetchTrending(preferredLangs = []) {
+async function fetchTrending(preferredLangs = [], validSeriesIds) {
   const query = {
     isTrending: true,
     isActive: true,
@@ -26,7 +27,7 @@ async function fetchTrending(preferredLangs = []) {
     query.language = { $in: preferredLangs };
   }
   return Content.find(
-    query,
+    await viewerCatalogQuery(query, validSeriesIds),
     {
       _id: 1,
       title: 1,
@@ -43,7 +44,7 @@ async function fetchTrending(preferredLangs = []) {
     .lean();
 }
 
-async function fetchBlockbusters(preferredLangs = []) {
+async function fetchBlockbusters(preferredLangs = [], validSeriesIds) {
   const query = {
     isBlockbuster: true,
     isActive: true,
@@ -57,7 +58,7 @@ async function fetchBlockbusters(preferredLangs = []) {
     query.language = { $in: preferredLangs };
   }
   return Content.find(
-    query,
+    await viewerCatalogQuery(query, validSeriesIds),
     {
       _id: 1,
       title: 1,
@@ -76,10 +77,8 @@ async function fetchBlockbusters(preferredLangs = []) {
     .lean();
 }
 
-import { getValidSeriesIds } from '@/lib/seriesFilter';
 
-async function fetchSeries(preferredLangs = []) {
-  const validSeriesIds = await getValidSeriesIds(preferredLangs);
+async function fetchSeries(preferredLangs = [], validSeriesIds) {
   if (validSeriesIds.length === 0) return [];
 
   const query = {
@@ -96,7 +95,7 @@ async function fetchSeries(preferredLangs = []) {
     query.language = { $in: preferredLangs };
   }
   return Content.find(
-    query,
+    await viewerCatalogQuery(query, validSeriesIds),
     {
       _id: 1,
       title: 1,
@@ -121,7 +120,7 @@ async function fetchSeries(preferredLangs = []) {
 }
 
 // Fetch continue watching for a user
-async function fetchContinueWatching(userId, preferredLangs = []) {
+async function fetchContinueWatching(userId, preferredLangs = [], validSeriesIds) {
   if (!userId) return [];
 
   const dbUser = await User.findById(userId, { watchHistory: 1 }).lean();
@@ -144,7 +143,7 @@ async function fetchContinueWatching(userId, preferredLangs = []) {
 
   const [contents, episodes] = await Promise.all([
     Content.find(
-      contentQuery,
+      await viewerCatalogQuery(contentQuery, validSeriesIds),
       { _id: 1, title: 1, thumbnailUrl: 1, type: 1 },
     ).lean(),
     Episode.find(
@@ -201,7 +200,7 @@ async function fetchContinueWatching(userId, preferredLangs = []) {
 }
 
 // Fetch personalised content based on language prefs
-async function fetchForYou(userId, preferredLangs = []) {
+async function fetchForYou(userId, preferredLangs = [], validSeriesIds) {
   if (!userId) {
     const query = {
       isTrending: true,
@@ -216,7 +215,7 @@ async function fetchForYou(userId, preferredLangs = []) {
       query.language = { $in: preferredLangs };
     }
     return Content.find(
-      query,
+      await viewerCatalogQuery(query, validSeriesIds),
       {
         _id: 1,
         title: 1,
@@ -238,7 +237,7 @@ async function fetchForYou(userId, preferredLangs = []) {
 
   if (preferredLangs.length === 0) {
     return Content.find(
-      {
+      await viewerCatalogQuery({
         isTrending: true,
         isActive: true,
         isDeleted: { $ne: true },
@@ -247,7 +246,7 @@ async function fetchForYou(userId, preferredLangs = []) {
           { expectedReleaseDate: { $lte: new Date() } }
         ],
         _id: { $nin: watchedIds },
-      },
+      }, validSeriesIds),
       {
         _id: 1,
         title: 1,
@@ -265,7 +264,7 @@ async function fetchForYou(userId, preferredLangs = []) {
   }
 
   return Content.find(
-    {
+    await viewerCatalogQuery({
       language: { $in: preferredLangs },
       isActive: true,
       isDeleted: { $ne: true },
@@ -274,7 +273,7 @@ async function fetchForYou(userId, preferredLangs = []) {
         { expectedReleaseDate: { $lte: new Date() } }
       ],
       _id: { $nin: watchedIds },
-    },
+    }, validSeriesIds),
     {
       _id: 1,
       title: 1,
@@ -326,17 +325,18 @@ export async function GET(request) {
   ]);
 
   await dbConnect();
-  const validSeriesSet = new Set(await getValidSeriesIds(preferredLangs));
+  const validSeriesIds = await getValidSeriesIds(preferredLangs);
+  const validSeriesSet = new Set(validSeriesIds);
   const filterValidContent = (list) =>
     (list || []).filter((item) => item.type !== 'series' || validSeriesSet.has(item._id?.toString()));
 
   const settled = await Promise.allSettled([
     getVisibleBanners(bannerLanguages),
-    fetchTrending(preferredLangs),
-    fetchBlockbusters(preferredLangs),
-    fetchSeries(preferredLangs),
-    fetchContinueWatching(userId, preferredLangs),
-    fetchForYou(userId, preferredLangs),
+    fetchTrending(preferredLangs, validSeriesIds),
+    fetchBlockbusters(preferredLangs, validSeriesIds),
+    fetchSeries(preferredLangs, validSeriesIds),
+    fetchContinueWatching(userId, preferredLangs, validSeriesIds),
+    fetchForYou(userId, preferredLangs, validSeriesIds),
     fetchGenres(),
   ]);
 
@@ -353,14 +353,14 @@ export async function GET(request) {
   );
 
   // The original mobile Home has a Movies row, independent of curation flags.
-  const movies = await Content.find({
+  const movies = await Content.find(await viewerCatalogQuery({
     type: 'movie', isActive: true, isDeleted: { $ne: true },
     $or: [
       { isComingSoon: { $ne: true } },
       { expectedReleaseDate: { $lte: new Date() } },
     ],
     ...(preferredLangs.length ? { language: { $in: preferredLangs } } : {}),
-  }).select('title description posterUrl thumbnailUrl bannerUrl type releaseYear isTrending isBlockbuster')
+  }, validSeriesIds)).select('title description posterUrl thumbnailUrl bannerUrl type releaseYear isTrending isBlockbuster')
     .sort({ updatedAt: -1 }).limit(20).lean();
 
   // Explicit local preview only. Never write synthetic progress to user accounts.
@@ -373,10 +373,10 @@ export async function GET(request) {
       displayedBanners = await getVisibleBanners(languages.map(language => language.englishName));
     }
     if (!displayedContinue.length) {
-      const demoItems = await Content.find({
+      const demoItems = await Content.find(await viewerCatalogQuery({
         seedBatch: 'tvk-home-demo-v2', type: 'movie', isActive: true, isDeleted: { $ne: true },
         ...(preferredLangs.length ? { language: { $in: preferredLangs } } : {}),
-      }).limit(4).lean();
+      }, validSeriesIds)).limit(4).lean();
       displayedContinue = demoItems.map(item => ({
         contentId: item._id, title: item.title, thumbnailUrl: item.thumbnailUrl, type: item.type,
         watchedSeconds: 3, totalSeconds: 13, progress: 23, isDemo: true,

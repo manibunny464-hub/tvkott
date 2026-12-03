@@ -1,3 +1,4 @@
+import { viewerCatalogQuery } from '@/lib/seriesFilter';
 import mongoose from "mongoose";
 import dbConnect from "@/lib/db";
 import { requireAuth } from "@/lib/authMiddleware";
@@ -39,7 +40,7 @@ export async function GET(request) {
 
     const [contents, episodes] = await Promise.all([
       Content.find(
-        contentQuery,
+        await viewerCatalogQuery(contentQuery),
         { _id: 1, title: 1, thumbnailUrl: 1 },
       ).lean(),
       Episode.find(
@@ -146,7 +147,7 @@ export async function POST(request) {
 
     await dbConnect();
 
-    const content = await Content.findOne({ _id: contentId, isActive: true, isDeleted: { $ne: true } }).lean();
+    const content = await Content.findOne(await viewerCatalogQuery({ _id: contentId, isActive: true, isDeleted: { $ne: true } })).lean();
     if (!content) {
       return Response.json(
         { success: false, message: "Content not found" },

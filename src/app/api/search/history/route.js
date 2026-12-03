@@ -6,7 +6,7 @@ import Content from '@/models/Content';
 import TrendingSearch from '@/models/TrendingSearch';
 
 import { getUserPreferredLanguages } from '@/lib/userLanguages';
-import { getValidSeriesIds } from '@/lib/seriesFilter';
+import { getValidSeriesIds, viewerCatalogQuery } from '@/lib/seriesFilter';
 
 export async function GET(request) {
   const { user, error } = await requireAuth(request);
@@ -30,6 +30,7 @@ export async function GET(request) {
       contentMatch.language = { $in: preferredLangs };
     }
 
+    const readyContentMatch = await viewerCatalogQuery(contentMatch, [...validSeriesSet]);
     const [rawHistory, rawTrending] = await Promise.all([
       SearchHistory.find(
         { userId: user.userId, contentId: { $exists: true, $ne: null } },
@@ -38,7 +39,7 @@ export async function GET(request) {
         .populate({
           path: 'contentId',
           select: '_id title thumbnailUrl type genres rating language',
-          match: contentMatch
+          match: readyContentMatch
         })
         .sort({ searchedAt: -1 })
         .limit(30)
@@ -47,7 +48,7 @@ export async function GET(request) {
         .populate({
           path: 'contentId',
           select: '_id title thumbnailUrl type genres rating language',
-          match: contentMatch
+          match: readyContentMatch
         })
         .sort({ count: -1 })
         .limit(50)

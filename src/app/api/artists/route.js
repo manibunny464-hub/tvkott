@@ -1,4 +1,6 @@
 import { canAssignArtistType } from '@/lib/admin/artist-types';
+import { resolveArtistPhoto } from '@/lib/admin/artist-photos';
+import { getMasterSettings } from '@/lib/admin/data';
 import dbConnect from '@/lib/db';
 import Artist from '@/models/Artist';
 import { requireAdmin } from '@/lib/admin/auth';
@@ -24,7 +26,16 @@ export async function GET(request) {
     }
 
     const artists = await Artist.find(query).sort({ name: 1 }).lean();
-    return Response.json({ success: true, artists });
+    const settings = await getMasterSettings();
+    const bucket = settings?.storage?.bucket || process.env.S3_BUCKET_NAME;
+    const region = settings?.storage?.region || process.env.AWS_REGION;
+    return Response.json({
+      success: true,
+      artists: artists.map((artist) => ({
+        ...artist,
+        photo: resolveArtistPhoto(artist.photo, request.url, bucket, region),
+      })),
+    });
   } catch (error) {
     console.error('[api/artists] GET error:', error);
     return Response.json(

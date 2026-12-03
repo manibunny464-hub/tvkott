@@ -1,3 +1,4 @@
+import { viewerCatalogQuery } from '@/lib/seriesFilter';
 import mongoose from 'mongoose';
 import dbConnect from '@/lib/db';
 import Content from '@/models/Content';
@@ -20,7 +21,7 @@ export async function GET(request, { params }) {
     const objectId = new mongoose.Types.ObjectId(contentId);
 
     const content = await Content.findOne(
-      { _id: objectId, isActive: true },
+      await viewerCatalogQuery({ _id: objectId, isActive: true }),
       { title: 1, totalSeasons: 1, rating: 1 }
     ).lean();
 

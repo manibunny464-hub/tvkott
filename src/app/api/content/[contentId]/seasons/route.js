@@ -1,3 +1,4 @@
+import { viewerCatalogQuery } from '@/lib/seriesFilter';
 import { checkTvSession } from '@/lib/tv-pairing';
 import { seasonTrailersByLanguage } from '@/lib/season-trailer-selection';
 import { recommendationCards } from '@/lib/more-like-this';
@@ -214,7 +215,7 @@ export async function GET(request, { params }) {
 
     // Verify content exists
     const content = await Content.findOne(
-      { _id: objectId, isActive: true, isDeleted: { $ne: true } },
+      await viewerCatalogQuery({ _id: objectId, isActive: true, isDeleted: { $ne: true } }),
       { _id: 1, languages: 1, primaryLanguage: 1 },
     ).lean();
 

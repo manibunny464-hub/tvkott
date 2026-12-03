@@ -1,14 +1,16 @@
 import { isLocalizationReady } from "@/lib/localization-readiness";
 import { normalizeMovieSubtitles } from '@/lib/admin/movie-subtitles';
+import { videoContentType, videoFileExtension } from '@/lib/admin/video-format';
 import {
   AbortMultipartUploadCommand, CompleteMultipartUploadCommand, CreateMultipartUploadCommand,
   GetObjectCommand, HeadObjectCommand, ListPartsCommand, UploadPartCommand,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import mongoose from 'mongoose';
 import Content from '@/models/Content';
-import s3 from '@/lib/s3';
+import s3, { s3UploadSigner } from '@/lib/s3';
+import { deleteAdminMedia, stageStandaloneMovieCleanup, startStandaloneMovieCleanup, transactionsUnavailable } from './admin-media-deletion';
 
 export const movieQualities = ['360p', '480p', '720p', '1080p', '2160p'];
 const MiB = 1024 * 1024;
@@ -17,17 +19,25 @@ const subtitles = () => mongoose.connection.collection('movie_subtitle_tracks');
 const respond = (message, status) => Response.json({ success: false, message }, { status });
 const success = (data = {}) => Response.json({ success: true, ...data });
 
+function assetRevision(asset) {
+  return createHash('sha256').update(JSON.stringify([asset.bucket, asset.key])).digest('hex');
+}
+
+function serializeAsset(asset) {
+  return asset ? { name: asset.name, size: asset.size, duration: asset.duration, revision: assetRevision(asset) } : null;
+}
+
 export async function getMovieMedia(movieId) {
   const records = await slots().find({ movieId }).sort({ language: 1, quality: 1 }).toArray();
   return records.map(({ language, quality, asset, upload }) => ({
     language, quality,
-    asset: asset ? { name: asset.name, size: asset.size, duration: asset.duration } : null,
+    asset: serializeAsset(asset),
     pending: upload ? { name: upload.name, size: upload.size } : null,
   }));
 }
 
 export async function getMovieSubtitles(movieId) {
-  return subtitles().find({ movieId }, { projection: { _id: 0, language: 1, subtitleLanguage: 1, name: 1 } })
+  return subtitles().find({ movieId }, { projection: { _id: 0, language: 1, subtitleLanguage: 1, name: 1, revision: 1 } })
     .sort({ language: 1, subtitleLanguage: 1 }).toArray();
 }
 
@@ -47,10 +57,15 @@ async function handleSubtitle(movieId, language, action, data) {
   }
   const vtt = normalizeMovieSubtitles(name, text);
   if (!vtt) return respond('Choose a valid WebVTT or SRT subtitle file up to 512 KB.', 400);
+  const revision = randomUUID();
   await subtitles().updateOne({ _id }, {
-    $set: { movieId, language, subtitleLanguage, name, text: vtt },
+    $set: { movieId, language, subtitleLanguage, name, text: vtt, revision },
   }, { upsert: true });
-  return success({ subtitle: { language, subtitleLanguage, name } });
+  return success({ subtitle: { language, subtitleLanguage, name, revision } });
+}
+
+async function signMoviePreview(asset) {
+  return getSignedUrl(s3, new GetObjectCommand({ Bucket: asset.bucket, Key: asset.key }), { expiresIn: 900 });
 }
 
 async function readParts(upload) {
@@ -118,7 +133,7 @@ async function publishMovie(movieId, language) {
   if (!row?.title || !row.description || !row.posterUrl || !row.bannerUrl) {
     return respond(`Complete the title, description, poster, and banner for ${language} in Details.`, 400);
   }
-  const media = await slots().find({ movieId, language, asset: { $exists: true } }).toArray();
+  const media = await slots().find({ movieId, language, asset: { $exists: true }, deletingRevision: { $exists: false } }).toArray();
   if (!media.length) return respond(`Upload at least one video quality for ${language}.`, 400);
 
   const tracks = movie.subtitlesEnabled === false ? [] : await subtitles().find({ movieId, language }).toArray();
@@ -143,6 +158,75 @@ async function publishMovie(movieId, language) {
     : respond('Movie details changed. Reload the studio and try again.', 409);
 }
 
+async function deleteMovieQuality(movieId, language, quality, revision) {
+  if (typeof revision !== 'string' || !/^[a-f0-9]{64}$/.test(revision)) {
+    return respond('Reload Video Assets before deleting this file.', 409);
+  }
+  const id = JSON.stringify([movieId, language, quality]);
+  const filter = { _id: movieId, type: 'movie', isDeleted: { $ne: true }, 'localizations.language': language };
+  async function remove(session) {
+    const movie = await Content.findOne(filter)
+      .select('+primaryLanguage +publishedMovie +inactiveMovieLanguages +movieHiddenByLanguage').session(session).lean();
+    if (!movie) return { value: respond('Movie language not found.', 404) };
+    const slot = await slots().findOne({ _id: id }, { session });
+    if (!slot?.asset || assetRevision(slot.asset) !== revision) {
+      return { value: respond('This video changed. Reload Video Assets and confirm the current file.', 409) };
+    }
+
+    const published = movie.publishedMovie || [];
+    const removed = published.find((variant) => variant.language === language)?.files?.filter((file) => file.quality === quality) || [];
+    const variants = published.map((variant) => variant.language === language && removed.length
+      ? { ...variant, files: variant.files.filter((file) => file.quality !== quality) }
+      : variant).filter((variant) => variant.language !== language || !removed.length || variant.files.length);
+    const catalog = removed.length && (movie.isActive || movie.movieHiddenByLanguage)
+      ? await visibleMovieFields(movie, variants, movie.inactiveMovieLanguages || []) : {};
+
+    const assets = new Map([...removed, slot.asset].map((asset) => [assetRevision(asset), asset]));
+    let queued;
+    if (!session) {
+      queued = await stageStandaloneMovieCleanup([...assets.values()]);
+      const marked = await slots().updateOne(
+        { _id: id, 'asset.bucket': slot.asset.bucket, 'asset.key': slot.asset.key },
+        { $set: { deletingRevision: revision } },
+      );
+      if (!marked.matchedCount) return { value: respond('This video changed. Reload Video Assets and retry.', 409) };
+    }
+    // Updating the movie also invalidates a publication computed before this deletion.
+    const changed = await Content.updateOne({ ...filter, updatedAt: movie.updatedAt }, { $set: { ...catalog, publishedMovie: variants } }, { session });
+    if (!changed.matchedCount) return { retry: true, value: respond('Movie details changed. Reload Video Assets and retry.', 409) };
+    let pending = slot.upload;
+    if (!session) {
+      const updated = await slots().findOneAndUpdate({ _id: id, deletingRevision: revision },
+        { $unset: { asset: '', deletingRevision: '' } }, { returnDocument: 'after' });
+      pending = updated?.upload;
+      await startStandaloneMovieCleanup(queued);
+    } else if (slot.upload) {
+      await slots().updateOne({ _id: id }, { $unset: { asset: '' } }, { session });
+    } else {
+      await slots().deleteOne({ _id: id }, { session });
+    }
+    return {
+      slots: [...assets.values()].map((asset) => ({ asset })),
+      value: success({
+        pending: pending ? { name: pending.name, size: pending.size } : null,
+        cleanupIds: [...assets.values()].filter(({ key }) => key.startsWith(`movies/${movieId}/`))
+          .map(({ bucket, key }) => JSON.stringify([bucket, key])),
+      }),
+    };
+  }
+  try {
+    return await deleteAdminMedia(remove);
+  } catch (error) {
+    if (!transactionsUnavailable(error)) throw error;
+    let result;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      result = await remove();
+      if (!result.retry) break;
+    }
+    return result.value;
+  }
+}
+
 export async function publishedMovieLanguages(content, canWatch) {
   const movie = await Content.findById(content._id).select('isActive +publishedMovie +inactiveMovieLanguages').lean();
   if (!movie?.isActive || !movie.publishedMovie) return null;
@@ -159,6 +243,18 @@ export async function publishedMovieLanguages(content, canWatch) {
 export async function handleMovieMedia(movieId, admin, data) {
   const { language, quality, mediaAction: action } = data;
   if (!mongoose.isObjectIdOrHexString(movieId)) return respond('Invalid movie.', 400);
+  if (action === 'preview-sources') {
+    const movie = await Content.findOne({ _id: movieId, type: 'movie', isDeleted: { $ne: true } }).select('+localizations').lean();
+    if (!movie) return respond('Movie not found.', 404);
+    const languages = (movie.localizations || []).map((row) => row.language);
+    const rows = await slots().find({ movieId, language: { $in: languages }, asset: { $exists: true } },
+      { projection: { language: 1, quality: 1, asset: 1 } }).toArray();
+    const sources = await Promise.all(rows.filter(({ asset }) => asset?.bucket && asset?.key)
+      .map(async ({ language, quality, asset }) => ({
+        language, quality, revision: assetRevision(asset), url: await signMoviePreview(asset),
+      })));
+    return Response.json({ success: true, sources }, { headers: { 'Cache-Control': 'private, no-store' } });
+  }
   if (action === 'language-availability') return setMovieLanguageAvailability(movieId, language, data.active);
   if (action === 'publish') return publishMovie(movieId, language);
   if (action === 'draft') {
@@ -176,6 +272,7 @@ export async function handleMovieMedia(movieId, admin, data) {
   if (!mongoose.isObjectIdOrHexString(movieId) || typeof language !== 'string' || (!subtitleAction && !movieQualities.includes(quality))) {
     return respond('Choose a movie language and video quality.', 400);
   }
+  if (action === 'asset-delete') return deleteMovieQuality(movieId, language, quality, data.revision);
   const movie = await Content.findOne({
     _id: movieId, type: 'movie', isDeleted: { $ne: true }, 'localizations.language': language,
   }).select('subtitlesEnabled +localizations').lean();
@@ -201,19 +298,19 @@ export async function handleMovieMedia(movieId, admin, data) {
 
   if (action === 'preview') {
     if (!slot?.asset) return respond('No saved video is available.', 404);
-    const { bucket, key } = slot.asset;
-    const url = await getSignedUrl(s3, new GetObjectCommand({ Bucket: bucket, Key: key }), { expiresIn: 900 });
+    const url = await signMoviePreview(slot.asset);
     return success({ url });
   }
 
   if (action === 'start') {
     const { name, size, duration, fingerprint, contentType } = data;
+    const mimeType = videoContentType(name, contentType);
     if (typeof name !== 'string' || !name.trim() || name.length > 255 ||
         !Number.isSafeInteger(size) || size <= 0 || size > 5 * 1024 ** 4 ||
-        !Number.isSafeInteger(duration) || duration <= 0 ||
+        !Number.isSafeInteger(duration) || duration < 0 ||
         typeof fingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(fingerprint) ||
-        !['video/mp4', 'video/webm'].includes(contentType)) {
-      return respond('Choose a playable MP4 or WebM file with a detectable duration.', 400);
+        !mimeType) {
+      return respond('Choose a valid video file.', 400);
     }
 
     if (upload) {
@@ -244,9 +341,10 @@ export async function handleMovieMedia(movieId, admin, data) {
       return respond('Video storage is not configured.', 503);
     }
 
-    const key = `movies/${movieId}/${randomUUID()}.${contentType === 'video/mp4' ? 'mp4' : 'webm'}`;
-    const created = await s3.send(new CreateMultipartUploadCommand({ Bucket: bucket, Key: key, ContentType: contentType }));
-    const minimumPartSize = size <= 48 * MiB ? 5 * MiB : 16 * MiB;
+    const extension = videoFileExtension(name);
+    const key = `movies/${movieId}/${randomUUID()}${extension ? `.${extension}` : ''}`;
+    const created = await s3.send(new CreateMultipartUploadCommand({ Bucket: bucket, Key: key, ContentType: mimeType }));
+    const minimumPartSize = size <= 48 * MiB ? 5 * MiB : size < 256 * MiB ? 16 * MiB : 32 * MiB;
     const partSize = Math.max(minimumPartSize, Math.ceil(size / 10000 / MiB) * MiB);
     const pending = { owner, name, size, duration, fingerprint, bucket, key, awsId: created.UploadId, partSize };
     try {
@@ -266,14 +364,20 @@ export async function handleMovieMedia(movieId, admin, data) {
   const target = { Bucket: upload.bucket, Key: upload.key, UploadId: upload.awsId };
 
   if (action === 'sign') {
-    const { partNumber } = data;
-    if (!Number.isInteger(partNumber) || partNumber < 1 || partNumber > Math.ceil(upload.size / upload.partSize)) {
+    const batched = data.partNumbers !== undefined;
+    const parts = batched ? data.partNumbers : [data.partNumber];
+    const lastPart = Math.ceil(upload.size / upload.partSize);
+    if (!Array.isArray(parts) || !parts.length || parts.length > 12 || new Set(parts).size !== parts.length ||
+        parts.some((number) => !Number.isInteger(number) || number < 1 || number > lastPart)) {
       return respond('Invalid upload part.', 400);
     }
-    const url = await getSignedUrl(s3, new UploadPartCommand({
-      ...target, PartNumber: partNumber, ContentLength: expectedSize(upload, partNumber),
-    }), { expiresIn: 900 });
-    return success({ url });
+    const signed = await Promise.all(parts.map(async (partNumber) => ({
+      partNumber,
+      url: await getSignedUrl(s3UploadSigner, new UploadPartCommand({
+        ...target, PartNumber: partNumber, ContentLength: expectedSize(upload, partNumber),
+      }), { expiresIn: 900 }),
+    })));
+    return success(batched ? { parts: signed } : { url: signed[0].url });
   }
 
   if (action === 'cancel') {
@@ -306,12 +410,12 @@ export async function handleMovieMedia(movieId, admin, data) {
 
     if (file.ContentLength !== upload.size) return respond('Uploaded file size could not be verified.', 409);
     const { bucket, key, name, size, duration } = upload;
-    const saved = await collection.updateOne({ _id: id, 'upload.awsId': upload.awsId }, {
+    const saved = await collection.updateOne({ _id: id, 'upload.awsId': upload.awsId, deletingRevision: { $exists: false } }, {
       $set: { asset: { bucket, key, name, size, duration } },
       $unset: { upload: '' },
     });
     if (!saved.matchedCount) return respond('The upload session changed. Reload the Movie Studio.', 409);
-    return success({ asset: { name, size, duration } });
+    return success({ asset: serializeAsset({ bucket, key, name, size, duration }) });
   }
 
   return respond('Unknown media action.', 400);

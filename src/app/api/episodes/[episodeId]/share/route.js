@@ -4,6 +4,7 @@ import Episode from '@/models/Episode';
 import Content from '@/models/Content';
 import Season from '@/models/Season';
 import { getMasterSettings } from '@/lib/admin/data';
+import { viewerSeriesHasVideos } from '@/lib/seriesFilter';
 
 export async function GET(request, { params }) {
   try {
@@ -24,7 +25,7 @@ export async function GET(request, { params }) {
       .populate('seasonId', 'seasonNumber title description poster')
       .lean();
 
-    if (!episode || episode.isDeleted) {
+    if (!episode || episode.isDeleted || !await viewerSeriesHasVideos(episode.seriesId?._id)) {
       return Response.json(
         { success: false, message: 'Episode not found' },
         { status: 404 }

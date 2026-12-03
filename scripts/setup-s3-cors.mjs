@@ -1,76 +1,39 @@
 #!/usr/bin/env node
 
-import { S3Client, PutBucketCorsCommand } from '@aws-sdk/client-s3';
-import { readFileSync } from 'fs';
-import { resolve } from 'path';
+import { GetBucketCorsCommand, PutBucketCorsCommand, S3Client } from '@aws-sdk/client-s3';
+import { existsSync } from 'node:fs';
 
-// Load .env.local
-const envPath = resolve(process.cwd(), '.env.local');
+if (existsSync('.env.local')) process.loadEnvFile('.env.local');
+
+const Bucket = process.env.S3_BUCKET_NAME;
+if (!Bucket) throw new Error('S3_BUCKET_NAME is required.');
+
+const s3 = new S3Client({ region: process.env.AWS_REGION });
+const ruleId = 'tvkott-admin-upload';
+const uploadOrigins = ['https://tvkott.vercel.app', 'http://localhost:3000', 'http://127.0.0.1:3000'];
+
 try {
-  const envContent = readFileSync(envPath, 'utf-8');
-  envContent.split('\n').forEach((line) => {
-    const [key, ...valueParts] = line.split('=');
-    if (key && !process.env[key]) {
-      process.env[key] = valueParts.join('=');
-    }
+  const current = await s3.send(new GetBucketCorsCommand({ Bucket })).catch((error) => {
+    if (error.name === 'NoSuchCORSConfiguration') return {};
+    throw error;
   });
-} catch (e) {
-  console.warn('⚠️  .env.local not found, using existing environment variables');
-}
-
-const s3 = new S3Client({
-  region: process.env.AWS_REGION,
-  credentials: {
-    accessKeyId: process.env.AWS_ACCESS_KEY_ID,
-    secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY,
-  },
-});
-
-const bucketName = process.env.S3_BUCKET_NAME;
-
-if (!bucketName) {
-  console.error('❌ S3_BUCKET_NAME not configured in .env.local');
-  process.exit(1);
-}
-
-const corsConfiguration = {
-  CORSRules: [
-    {
-      AllowedHeaders: ['*'],
-      AllowedMethods: ['GET', 'PUT', 'POST', 'DELETE', 'HEAD'],
-      AllowedOrigins: ['*'],
-      ExposeHeaders: [
-        'ETag',
-        'x-amz-version-id',
-      ],
-      MaxAgeSeconds: 3000,
-    },
-  ],
-};
-
-async function setupCors() {
-  try {
-    console.log(`📋 Configuring CORS for S3 bucket: ${bucketName}`);
-    
-    await s3.send(
-      new PutBucketCorsCommand({
-        Bucket: bucketName,
-        CORSConfiguration: corsConfiguration,
-      })
-    );
-    
-    console.log('✅ S3 CORS configuration updated successfully!');
-    console.log('📝 CORS Rules:');
-    console.log(JSON.stringify(corsConfiguration, null, 2));
-  } catch (error) {
-    console.error('❌ Error configuring S3 CORS:', error.message);
-    if (error.code === 'NoSuchBucket') {
-      console.error(`   Bucket "${bucketName}" does not exist`);
-    } else if (error.code === 'AccessDenied') {
-      console.error('   Your AWS credentials do not have permission to configure CORS');
-    }
-    process.exit(1);
+  const rules = current.CORSRules || [];
+  const existing = rules.find((rule) => rule.ID === ruleId);
+  const uploadRule = {
+    ...existing,
+    ID: ruleId,
+    AllowedOrigins: [...new Set([...(existing?.AllowedOrigins || []), ...uploadOrigins])],
+    AllowedMethods: [...new Set([...(existing?.AllowedMethods || []), 'PUT'])],
+    AllowedHeaders: [...new Set([...(existing?.AllowedHeaders || []), '*'])],
+    ExposeHeaders: [...new Set([...(existing?.ExposeHeaders || []), 'ETag'])],
+    MaxAgeSeconds: existing?.MaxAgeSeconds ?? 3000,
+  };
+  const CORSRules = existing ? rules.map((rule) => rule.ID === ruleId ? uploadRule : rule) : [...rules, uploadRule];
+  if (JSON.stringify(CORSRules) !== JSON.stringify(rules)) {
+    await s3.send(new PutBucketCorsCommand({ Bucket, CORSConfiguration: { CORSRules } }));
   }
+  console.log('Direct S3 uploads allowed from:', uploadOrigins.join(', '));
+} catch (error) {
+  console.error('S3 CORS update failed:', error.name, error.message);
+  process.exitCode = 1;
 }
-
-setupCors();

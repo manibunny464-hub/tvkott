@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import { requireAdmin } from '@/lib/admin/auth';
 import dbConnect from '@/lib/db';
 import Episode from '@/models/Episode';
+import { viewerSeriesHasVideos } from '@/lib/seriesFilter';
 
 export async function GET(request, { params }) {
   const { error } = await requireAdmin(request);
@@ -28,6 +29,9 @@ export async function GET(request, { params }) {
     }
 
     const seriesId = episode.seriesId || episode.contentId;
+    if (!await viewerSeriesHasVideos(seriesId)) {
+      return Response.json({ success: false, message: 'Series unavailable' }, { status: 404 });
+    }
     const seasonId = episode.seasonId;
 
     if (!seriesId || !seasonId) {

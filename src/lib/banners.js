@@ -1,3 +1,4 @@
+import { viewerCatalogQuery } from '@/lib/seriesFilter';
 import dbConnect from '@/lib/db';
 import Banner from '@/models/Banner';
 import Content from '@/models/Content';
@@ -14,10 +15,10 @@ export async function getVisibleBanners(preferredLanguages = []) {
     isActive: true, isDeleted: { $ne: true }, linkedContentId: { $ne: null },
   }).lean();
   if (!banners.length) return [];
-  const contents = await Content.find({
+  const contents = await Content.find(await viewerCatalogQuery({
     _id: { $in: banners.map(banner => banner.linkedContentId).filter(Boolean) },
     isActive: true, isDeleted: { $ne: true },
-  }, {
+  }), {
     type: 1, language: 1, languages: 1, isActive: 1, isDeleted: 1,
     isComingSoon: 1, expectedReleaseDate: 1, scheduledPublishAt: 1,
   }).lean();

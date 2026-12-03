@@ -6,12 +6,17 @@ function requiredEnv(name) {
   return value;
 }
 
-const s3 = new S3Client({
+const config = {
   region: async () => requiredEnv('AWS_REGION'),
   credentials: async () => ({
     accessKeyId: requiredEnv('AWS_ACCESS_KEY_ID'),
     secretAccessKey: requiredEnv('AWS_SECRET_ACCESS_KEY'),
   }),
-});
+};
+
+const s3 = new S3Client(config);
+
+// The browser supplies the request body after signing.
+export const s3UploadSigner = new S3Client({ ...config, requestChecksumCalculation: 'WHEN_REQUIRED' });
 
 export default s3;

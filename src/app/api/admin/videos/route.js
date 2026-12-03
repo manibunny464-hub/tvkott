@@ -1,5 +1,5 @@
 import { requireAdmin } from '@/lib/admin/auth';
-import { softDeletePatch } from '@/lib/admin/api';
+import { DELETE as deleteVideo } from './[id]/route';
 import { getVideosList, normalizeVideo } from '@/lib/admin/data';
 import dbConnect from '@/lib/db';
 import Content from '@/models/Content';
@@ -88,8 +88,11 @@ export async function DELETE(request) {
 
   try {
     const { ids = [] } = await request.json();
-    await dbConnect();
-    await Content.updateMany({ _id: { $in: ids } }, { $set: softDeletePatch() });
+    if (!Array.isArray(ids)) return Response.json({ success: false, message: 'Invalid video IDs' }, { status: 400 });
+    for (const id of new Set(ids)) {
+      const result = await deleteVideo(request, { params: { id } });
+      if (!result.ok) return result;
+    }
     return Response.json({ success: true });
   } catch (error) {
     console.error('[admin/videos:DELETE] Error:', error);

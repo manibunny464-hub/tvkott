@@ -1,3 +1,4 @@
+import { viewerCatalogQuery } from '@/lib/seriesFilter';
 import Language from '@/models/Language';
 import dbConnect from '@/lib/db';
 import SeasonTrailer from '@/models/SeasonTrailer';
@@ -24,10 +25,10 @@ export async function GET(request) {
 
     await dbConnect();
 
-    const seriesIds = await Content.distinct('_id', {
+    const seriesIds = await Content.distinct('_id', await viewerCatalogQuery({
       type: 'series', isActive: true, isDeleted: { $ne: true },
       ...(preferredLangs.length ? { language: { $in: preferredLangs } } : {}),
-    });
+    }));
 
     const trailerQuery = {
       seriesId: { $in: seriesIds },
@@ -48,10 +49,10 @@ export async function GET(request) {
         .populate({ path: 'seasonId', select: 'seasonNumber title poster' })
         .sort({ createdAt: -1, _id: -1 })
         .lean(),
-      Content.find({ type: 'movie', isActive: true, isDeleted: { $ne: true },
+      Content.find(await viewerCatalogQuery({ type: 'movie', isActive: true, isDeleted: { $ne: true },
         isComingSoon: { $ne: true },
         ...(preferredLangs.length ? { language: { $in: preferredLangs } } : {}),
-      }).select('title posterUrl bannerUrl thumbnailUrl genres ageRating description releaseYear type createdAt trailerUrl +primaryLanguage +publishedMovie +localizations +inactiveMovieLanguages').lean(),
+      })).select('title posterUrl bannerUrl thumbnailUrl genres ageRating description releaseYear type createdAt trailerUrl +primaryLanguage +publishedMovie +localizations +inactiveMovieLanguages').lean(),
     ]);
 
     const resolvedTrailers = trailers.map((t) => {

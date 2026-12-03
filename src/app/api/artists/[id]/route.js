@@ -1,3 +1,4 @@
+import { deleteAdminMedia } from '@/lib/admin/admin-media-deletion';
 import { canAssignArtistType } from '@/lib/admin/artist-types';
 import dbConnect from '@/lib/db';
 import Artist from '@/models/Artist';
@@ -27,18 +28,17 @@ export async function PUT(request, { params }) {
       return Response.json({ success: false, message: 'Select an active artist type.' }, { status: 400 });
     }
 
-    const artist = await Artist.findByIdAndUpdate(
-      id,
-      {
-        $set: {
-          name,
-          type,
-          bio: bio || '',
-          photo: photo || '',
-        },
-      },
-      { new: true, runValidators: true }
-    );
+    const update = { $set: { name, type, bio: bio || '', ...(photo !== undefined ? { photo: photo || '' } : {}) } };
+    let artist;
+    if (photo === '') {
+      await deleteAdminMedia(async (session) => {
+        const before = await Artist.findById(id).session(session).lean();
+        artist = await Artist.findByIdAndUpdate(id, update, { session, new: true, runValidators: true });
+        return { records: before?.photo && artist ? [{ photo: before.photo }] : [] };
+      });
+    } else {
+      artist = await Artist.findByIdAndUpdate(id, update, { new: true, runValidators: true });
+    }
 
     if (!artist) {
       return Response.json(
@@ -66,7 +66,11 @@ export async function DELETE(request, { params }) {
 
     await dbConnect();
 
-    const artist = await Artist.findByIdAndDelete(id);
+    let artist;
+    await deleteAdminMedia(async (session) => {
+      artist = await Artist.findByIdAndDelete(id, { session }).lean();
+      return { records: artist ? [artist] : [] };
+    });
 
     if (!artist) {
       return Response.json(
