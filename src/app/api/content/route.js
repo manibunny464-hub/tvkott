@@ -6,7 +6,7 @@ import Genre from '@/models/Genre';
 import Language from '@/models/Language';
 import User from '@/models/User';
 import { requireAuth } from '@/lib/authMiddleware';
-import { getValidSeriesIds } from '@/lib/seriesFilter';
+import { getValidSeriesIds, viewerCatalogQuery } from '@/lib/seriesFilter';
 
 function resolveUser(request) {
   try {
@@ -128,12 +128,7 @@ export async function GET(request) {
     }
 
     const validSeriesIds = await getValidSeriesIds(resolvedLanguages);
-    const catalogQuery = {
-      $and: [filter, { $or: [
-        { type: { $ne: 'series' } },
-        { type: 'series', _id: { $in: validSeriesIds } },
-      ] }],
-    };
+    const catalogQuery = await viewerCatalogQuery(filter, validSeriesIds);
 
     const pageNum = Math.max(parseInt(page) || 1, 1);
     const limitNum = Math.min(Math.max(parseInt(limit) || 20, 1), 100);

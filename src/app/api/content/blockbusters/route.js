@@ -1,3 +1,4 @@
+import { viewerCatalogQuery } from '@/lib/seriesFilter';
 import dbConnect from '@/lib/db';
 import { requireAuth } from '@/lib/authMiddleware';
 import BlockbusterItem from '@/models/BlockbusterItem';
@@ -44,7 +45,8 @@ export async function GET(request) {
 
   // Try curated BlockbusterItem list first
   const items = await BlockbusterItem.find({})
-    .populate({ path: 'contentId', select: CONTENT_FIELDS })
+    .populate({ path: 'contentId', select: CONTENT_FIELDS,
+      match: await viewerCatalogQuery({ isActive: true, isDeleted: { $ne: true } }, [...validSeriesSet]) })
     .sort({ rank: 1, addedAt: -1 })
     .limit(20)
     .lean();
@@ -102,7 +104,7 @@ export async function GET(request) {
     query.language = { $in: preferredLangs };
   }
 
-  const rawFallback = await Content.find(query, CONTENT_FIELDS)
+  const rawFallback = await Content.find(await viewerCatalogQuery(query, [...validSeriesSet]), CONTENT_FIELDS)
     .sort({ blockbusterRank: 1, updatedAt: -1 })
     .limit(20)
     .lean();

@@ -1,3 +1,4 @@
+import { viewerCatalogQuery } from '@/lib/seriesFilter';
 import { checkTvSession } from '@/lib/tv-pairing';
 import { seasonTrailersByLanguage } from '@/lib/season-trailer-selection';
 import { publishedMovieLanguages } from '@/lib/admin/movie-media';
@@ -118,11 +119,11 @@ export async function GET(request, { params }) {
     await dbConnect();
     const objectId = new mongoose.Types.ObjectId(contentId);
 
-    const content = await Content.findOne({
+    const content = await Content.findOne(await viewerCatalogQuery({
       _id: objectId,
       isActive: true,
       isDeleted: { $ne: true },
-    }).select('+primaryLanguage +localizations').lean();
+    })).select('+primaryLanguage +localizations').lean();
 
     if (!content) {
       return Response.json(

@@ -1,3 +1,4 @@
+import { viewerCatalogQuery } from '@/lib/seriesFilter';
 import dbConnect from '@/lib/db';
 import { requireAuth } from '@/lib/authMiddleware';
 import User from '@/models/User';
@@ -37,7 +38,7 @@ export async function GET(request) {
     }
 
     const items = await Content.find(
-      queryObj,
+      await viewerCatalogQuery(queryObj),
       { _id: 1, title: 1, thumbnailUrl: 1, type: 1, genres: 1, rating: 1, totalSeasons: 1 }
     ).lean();
 

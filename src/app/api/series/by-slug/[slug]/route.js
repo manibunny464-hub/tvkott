@@ -1,3 +1,4 @@
+import { viewerCatalogQuery } from '@/lib/seriesFilter';
 import dbConnect from '@/lib/db';
 import Content from '@/models/Content';
 import Season from '@/models/Season';
@@ -16,11 +17,11 @@ export async function GET(request, { params }) {
     const { slug } = await params;
     await dbConnect();
 
-    const series = await Content.findOne({
+    const series = await Content.findOne(await viewerCatalogQuery({
       slug,
       type: 'series',
       isDeleted: { $ne: true },
-    }).lean();
+    })).lean();
 
     if (!series) {
       return Response.json(

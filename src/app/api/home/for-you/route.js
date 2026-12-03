@@ -1,3 +1,4 @@
+import { viewerCatalogQuery } from '@/lib/seriesFilter';
 import dbConnect from '@/lib/db';
 import { requireAuth } from '@/lib/authMiddleware';
 import User from '@/models/User';
@@ -22,7 +23,7 @@ export async function GET(request) {
     // Fallback: no language prefs → return trending content
     if (preferredLangs.length === 0) {
       const trending = await Content.find(
-        {
+        await viewerCatalogQuery({
           isTrending: true,
           isActive: true,
           isDeleted: { $ne: true },
@@ -30,7 +31,7 @@ export async function GET(request) {
             { isComingSoon: { $ne: true } },
             { expectedReleaseDate: { $lte: new Date() } }
           ]
-        },
+        }),
         { _id: 1, title: 1, thumbnailUrl: 1, type: 1, rating: 1, releaseYear: 1, language: 1, genres: 1 }
       )
         .sort({ trendingRank: 1 })
@@ -41,7 +42,7 @@ export async function GET(request) {
     }
 
     const content = await Content.find(
-      {
+      await viewerCatalogQuery({
         language: { $in: preferredLangs },
         isActive: true,
         isDeleted: { $ne: true },
@@ -50,7 +51,7 @@ export async function GET(request) {
           { expectedReleaseDate: { $lte: new Date() } }
         ],
         _id: { $nin: watchedIds },
-      },
+      }),
       { _id: 1, title: 1, thumbnailUrl: 1, type: 1, rating: 1, releaseYear: 1, language: 1, genres: 1, isFeatured: 1, isTrending: 1 }
     )
       .sort({ isFeatured: -1, isTrending: -1, createdAt: -1 })

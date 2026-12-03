@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import dbConnect from '@/lib/db';
 import Episode from '@/models/Episode';
 import Season from '@/models/Season';
+import { viewerSeriesHasVideos } from '@/lib/seriesFilter';
 
 export async function GET(request, { params }) {
   try {
@@ -15,6 +16,9 @@ export async function GET(request, { params }) {
     }
 
     await dbConnect();
+    if (!await viewerSeriesHasVideos(contentId)) {
+      return Response.json({ success: false, message: 'Series unavailable' }, { status: 404 });
+    }
 
     const objectId = new mongoose.Types.ObjectId(contentId);
     const seasonObjectId = new mongoose.Types.ObjectId(seasonId);

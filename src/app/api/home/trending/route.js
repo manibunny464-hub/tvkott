@@ -1,3 +1,4 @@
+import { viewerCatalogQuery } from '@/lib/seriesFilter';
 import dbConnect from '@/lib/db';
 import Content from '@/models/Content';
 import { getUserPreferredLanguages } from '@/lib/userLanguages';
@@ -27,7 +28,7 @@ export async function GET(request) {
     }
 
     const rawTrending = await Content.find(
-      query,
+      await viewerCatalogQuery(query),
       { _id: 1, title: 1, thumbnailUrl: 1, genres: 1, type: 1, trendingRank: 1, color: 1 }
     )
       .sort({ trendingRank: 1 })

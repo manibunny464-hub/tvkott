@@ -1,3 +1,4 @@
+import { viewerCatalogQuery } from '@/lib/seriesFilter';
 import mongoose from 'mongoose';
 import dbConnect from '@/lib/db';
 import { requireAuth } from '@/lib/authMiddleware';
@@ -50,7 +51,7 @@ export async function GET(request) {
 
     const [contents, episodes] = await Promise.all([
       Content.find(
-        { _id: { $in: contentIds } },
+        await viewerCatalogQuery({ _id: { $in: contentIds } }),
         { _id: 1, title: 1, thumbnailUrl: 1, type: 1 }
       ).lean(),
       episodeIds.length > 0

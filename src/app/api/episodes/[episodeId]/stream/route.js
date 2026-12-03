@@ -1,3 +1,4 @@
+import { viewerSeriesHasVideos } from '@/lib/seriesFilter';
 import mongoose from 'mongoose';
 import { requireAdmin } from '@/lib/admin/auth';
 import { requireAuth } from '@/lib/authMiddleware';
@@ -53,6 +54,9 @@ export async function GET(request, { params }) {
 
     // Perform entitlement validation for standard users (admins bypass)
     if (!isAdmin) {
+      if (!await viewerSeriesHasVideos(episode.seriesId || episode.contentId)) {
+        return Response.json({ success: false, message: 'Series unavailable' }, { status: 404 });
+      }
       if (!episode.isFree) {
         const user = await User.findById(userId, { isPremium: 1, premiumExpiry: 1 }).lean();
         const now = new Date();

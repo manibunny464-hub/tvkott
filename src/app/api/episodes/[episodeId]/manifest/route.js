@@ -1,3 +1,4 @@
+import { viewerSeriesHasVideos } from '@/lib/seriesFilter';
 import { GetObjectCommand } from '@aws-sdk/client-s3';
 import s3 from '@/lib/s3';
 import dbConnect from '@/lib/db';
@@ -44,6 +45,9 @@ export async function GET(request, { params }) {
     let maxAllowedQuality = '4K';
 
     if (!isAdmin) {
+      if (!await viewerSeriesHasVideos(episode.seriesId || episode.contentId)) {
+        return new Response('Series unavailable', { status: 404 });
+      }
       if (!episode.isFree) {
         const userAuth = await requireAuth(request);
         if (!userAuth.success) {

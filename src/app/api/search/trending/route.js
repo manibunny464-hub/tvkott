@@ -1,7 +1,7 @@
 import dbConnect from '@/lib/db';
 import TrendingSearch from '@/models/TrendingSearch';
 import { getUserPreferredLanguages } from '@/lib/userLanguages';
-import { getValidSeriesIds } from '@/lib/seriesFilter';
+import { getValidSeriesIds, viewerCatalogQuery } from '@/lib/seriesFilter';
 
 export async function GET(request) {
   try {
@@ -26,7 +26,7 @@ export async function GET(request) {
       .populate({
         path: 'contentId',
         select: '_id language type',
-        match: contentMatch
+        match: await viewerCatalogQuery(contentMatch, [...validSeriesSet])
       })
       .sort({ count: -1 })
       .limit(50)

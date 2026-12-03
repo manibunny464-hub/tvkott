@@ -6,6 +6,7 @@ import { requireAuth } from '@/lib/authMiddleware';
 import s3 from '@/lib/s3';
 import User from '@/models/User';
 import Episode from '@/models/Episode';
+import { viewerSeriesHasVideos } from '@/lib/seriesFilter';
 
 const EXPIRES_IN = 3600;
 
@@ -16,7 +17,7 @@ export async function POST(request, { params }) {
   }
 
   try {
-    const { episodeId } = await params;
+    const { contentId, episodeId } = await params;
     const body = await request.json();
     const quality = body?.quality;
 
@@ -35,9 +36,12 @@ export async function POST(request, { params }) {
     }
 
     await dbConnect();
+    if (!await viewerSeriesHasVideos(contentId)) {
+      return Response.json({ success: false, message: 'Series unavailable' }, { status: 404 });
+    }
 
     const episode = await Episode.findOne(
-      { _id: episodeId, isActive: true },
+      { _id: episodeId, isActive: true, isDeleted: { $ne: true }, $or: [{ seriesId: contentId }, { contentId }] },
       { isFree: 1, videoKey_HD: 1, videoKey_SD: 1 }
     ).lean();
 

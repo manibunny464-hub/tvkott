@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 import dbConnect from '@/lib/db';
 import { requireAuth } from '@/lib/authMiddleware';
 import Content from '@/models/Content';
+import { viewerCatalogQuery } from '@/lib/seriesFilter';
 import Episode from '@/models/Episode';
 import Subscription from '@/models/Subscription';
 import { publishedMovieLanguages } from '@/lib/admin/movie-media';
@@ -17,7 +18,7 @@ export async function POST(request) {
     const { contentId, episodeId, language, quality } = await request.json();
     if (!mongoose.isObjectIdOrHexString(contentId) || (episodeId && !mongoose.isObjectIdOrHexString(episodeId))) return fail('Invalid content.', 400);
     await dbConnect();
-    const content = await Content.findOne({ _id: contentId, isActive: true, isDeleted: { $ne: true } }).lean();
+    const content = await Content.findOne(await viewerCatalogQuery({ _id: contentId, isActive: true, isDeleted: { $ne: true } })).lean();
     if (!content) return fail('Content unavailable.', 404);
     const episode = episodeId ? await Episode.findOne({ _id: episodeId, seriesId: contentId, status: 'Published', isActive: true, isDeleted: { $ne: true } }).lean() : null;
     if (episodeId && !episode) return fail('Episode unavailable.', 404);
