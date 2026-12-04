@@ -3,7 +3,7 @@ import mongoose from 'mongoose';
 import { softDeletePatch } from '@/lib/admin/api';
 import { getMasterSettings } from '@/lib/admin/data';
 import { episodeVideoStorage, recordMediaKeys } from './episode-video-keys';
-import { processEpisodeVideoCleanup, queueDeletedMedia } from './episode-video-cleanup';
+import { EpisodeVideoUnavailable, processEpisodeVideoCleanup, queueDeletedMedia } from './episode-video-cleanup';
 
 export function transactionsUnavailable(error) {
   return error?.code === 20 && /transaction numbers are only allowed/i.test(error.message || '');
@@ -21,13 +21,35 @@ export async function stageStandaloneMovieCleanup(assets) {
   return ids;
 }
 
-export async function startStandaloneMovieCleanup(ids) {
+export async function startStandaloneMediaCleanup(ids) {
   if (!ids.length) return;
   await mongoose.connection.collection('episode_video_cleanup').updateMany(
     { _id: { $in: ids }, state: 'pending' }, { $set: { nextAttempt: new Date() } },
   );
   after(() => processEpisodeVideoCleanup(ids)
     .catch((error) => console.error('s3 cleanup worker failed — retry queued', { reason: error.message })));
+}
+
+export async function stageStandaloneRecordCleanup(before, retained = []) {
+  const configured = episodeVideoStorage((await getMasterSettings())?.storage);
+  const environment = episodeVideoStorage();
+  const targets = [configured, environment].filter((target, index, list) =>
+    target && (index === 0 || target.bucket !== list[0]?.bucket));
+  const queued = [];
+  for (const target of targets) {
+    const previousKeys = recordMediaKeys(before, target, target === configured);
+    const nextKeys = recordMediaKeys(retained, target, target === configured);
+    const keys = [...previousKeys].filter((key) => !nextKeys.has(key));
+    const added = [...nextKeys].filter((key) => !previousKeys.has(key));
+    if (added.length && await mongoose.connection.collection('episode_video_cleanup').findOne({
+      _id: { $in: added.map((key) => JSON.stringify([target.bucket, key])) },
+      state: { $in: ['pending', 'deleting', 'deleted'] },
+    }, { projection: { _id: 1 } })) throw new EpisodeVideoUnavailable();
+    queued.push(...await queueDeletedMedia(keys.map((key) => ({ key })), target, undefined, {
+      standalone: true, nextAttempt: new Date(Date.now() + 300_000),
+    }));
+  }
+  return queued;
 }
 
 export async function deleteAdminMedia(work) {

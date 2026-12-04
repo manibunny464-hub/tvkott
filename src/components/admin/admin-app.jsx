@@ -11337,6 +11337,7 @@ function CompactVideoUploader({
   langName,
   quality,
   existing,
+  onRemove,
   onFileChange,
   submitting,
 }) {
@@ -11455,11 +11456,11 @@ function CompactVideoUploader({
           </span>
           <button
             type="button"
-            onClick={async () => {
-              if (await showConfirm("Delete this episode video?", "Save the episode to remove the file from S3 if it isn't shared.", "Delete")) onFileChange(null);
-            }}
+            onClick={onRemove}
+            disabled={submitting}
             className="text-red-400 hover:text-red-600 p-0.5 rounded transition-colors"
-            title="Remove"
+            title="Delete this video file"
+            aria-label={`Delete ${quality} video file`}
           >
             <X size={13} />
           </button>
@@ -11691,7 +11692,7 @@ function createSubtitleUpload(file, onProgress) {
   return controller;
 }
 
-function CompactSubtitleUploader({ scope, activityDetails, langName, existingUrl, onFileChange, submitting }) {
+function CompactSubtitleUploader({ scope, activityDetails, langName, existingUrl, onFileChange, onRemove, submitting }) {
   const key = JSON.stringify([scope, langName, "subtitle"]);
   const [status, setStatus] = useUploadField(key, "status", existingUrl ? "done" : "idle");
   const [progress, setProgress] = useUploadField(key, "progress", 0);
@@ -11750,12 +11751,10 @@ function CompactSubtitleUploader({ scope, activityDetails, langName, existingUrl
   };
 
   const handleRemove = async () => {
-    if (!await showConfirm("Delete this subtitle?", "Save the episode to remove the file from S3 if it isn't shared.", "Delete")) return;
-    onFileChange("");
-    setStatus("idle");
+    if (await onRemove()) setStatus("idle");
   };
 
-  if (status === "done" && existingUrl) {
+  if (existingUrl && (status === "done" || status === "idle")) {
     return (
       <div className="flex items-center justify-between gap-2 p-1 px-2.5 bg-sky-50 dark:bg-sky-950/20 border border-sky-200 dark:border-sky-800/80 rounded-lg text-xs w-full max-w-[280px]">
         <span className="text-sky-700 dark:text-sky-400 font-medium truncate max-w-[200px]" title={existingUrl}>
@@ -12233,6 +12232,7 @@ function EpisodesView({
           description: existing?.description || editing.description || "",
           thumbnailUrl: existing?.thumbnailUrl || editing.thumbnailUrl || "",
           subtitleFile: existing?.subtitleFile || "",
+          audioFile: existing?.audioFile || "",
           videoFiles: existing?.videoFiles || [],
         };
       });
@@ -12331,6 +12331,66 @@ function EpisodesView({
       },
     }));
   };
+
+  async function removeEpisodeFile({ kind, language, quality, url }, apply, discard = apply) {
+    if (!url || submitting) return false;
+    if (episodeUploadStore.getSnapshot().active) {
+      notify("Wait for this episode's uploads to finish before deleting a file.", "error");
+      return false;
+    }
+    const savedLanguage = editing?.languages?.find((row) => row.language === language);
+    const saved = kind === "video"
+      ? savedLanguage?.videoFiles?.some((item) => item.quality === quality && item.videoUrl === url)
+      : kind === "thumbnail" && !language ? editing?.thumbnailUrl === url
+        : savedLanguage?.[{ subtitle: "subtitleFile", audio: "audioFile", thumbnail: "thumbnailUrl" }[kind]] === url;
+    const confirmed = await showConfirm(
+      `Delete this ${kind} file?`,
+      saved ? "The file will be removed from this episode. S3 cleanup runs if it isn't shared."
+        : "This file will be removed from your unsaved episode changes.",
+      "Delete",
+    );
+    if (!confirmed) return false;
+    if (!saved) {
+      discard();
+      return true;
+    }
+    setSubmitting(true);
+    try {
+      const episodeId = editing._id || editing.id;
+      await apiFetch(`/api/admin/series/${selectedSeriesId}/seasons/${selectedSeasonId}/episodes/${episodeId}`, {
+        method: "PUT", body: JSON.stringify({ mediaAction: "delete-file", kind, language, quality, url }),
+      });
+      if (language) setLanguagesData((current) => current.map((row) => {
+        if (row.language !== language) return row;
+        if (kind === "video") return { ...row, videoFiles: (row.videoFiles || [])
+          .filter((file) => file.quality !== quality || file.videoUrl !== url) };
+        const field = { subtitle: "subtitleFile", audio: "audioFile", thumbnail: "thumbnailUrl" }[kind];
+        return { ...row, [field]: "" };
+      }));
+      apply();
+      notify("File removed. S3 cleanup queued for unshared files.");
+      void loadEpisodes();
+      return true;
+    } catch (error) {
+      notify(error.message, "error");
+      return false;
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  function discardEpisodeMediaEdit(language, quality) {
+    setMediaEdits((current) => {
+      const edit = { ...current[language] };
+      if (quality) {
+        edit.videos = { ...edit.videos };
+        delete edit.videos[quality];
+      } else {
+        delete edit.subtitleFile;
+      }
+      return { ...current, [language]: edit };
+    });
+  }
 
   const handleLangThumbnailUpload = async (langName, file) => {
     if (!file) {
@@ -12739,7 +12799,6 @@ function EpisodesView({
                       onClear={() => {
                         setThumbnailFile(null);
                         setFormValue("thumbnailUrl", "");
-                        if (editing) editing.thumbnailUrl = "";
                         setLanguagesData((prev) =>
                           prev.map((l, idx) => (idx === 0 ? { ...l, thumbnailUrl: "" } : l))
                         );
@@ -12747,6 +12806,11 @@ function EpisodesView({
                       aspectRatio="16/9"
                       disabled={submitting}
                     />
+                    {editing?.thumbnailUrl && form.thumbnailUrl === editing.thumbnailUrl && !thumbnailFile && (
+                      <Button type="button" variant="outline" disabled={submitting} className="mt-2 tvk-validation"
+                        onClick={() => removeEpisodeFile({ kind: "thumbnail", url: editing.thumbnailUrl },
+                          () => setFormValue("thumbnailUrl", ""))}>Delete saved thumbnail</Button>
+                    )}
                   </div>
                 </div>
                 <div className="flex justify-end pt-4 mt-6 border-t border-[var(--admin-border)]">
@@ -13052,6 +13116,11 @@ function EpisodesView({
                                               langName={lang.language}
                                               quality={q}
                                               existing={existing}
+                                              onRemove={() => removeEpisodeFile(
+                                                { kind: "video", language: lang.language, quality: q, url: existing?.videoUrl || existing?.url },
+                                                () => setLangQualityFile(lang.language, q, null),
+                                                () => discardEpisodeMediaEdit(lang.language, q),
+                                              )}
                                               onFileChange={(uploadData) =>
                                                 setLangQualityFile(
                                                   lang.language,
@@ -13133,6 +13202,11 @@ function EpisodesView({
                         activityDetails={episodeActivity(lang.language, "subtitle")}
                         langName={lang.language}
                         existingUrl={lang.subtitleFile}
+                        onRemove={() => removeEpisodeFile(
+                          { kind: "subtitle", language: lang.language, url: lang.subtitleFile },
+                          () => updateLangField(lang.language, "subtitleFile", ""),
+                          () => discardEpisodeMediaEdit(lang.language),
+                        )}
                         onFileChange={(url) =>
                           updateLangField(
                             lang.language,
@@ -13141,7 +13215,11 @@ function EpisodesView({
                           )
                         }
                         submitting={submitting}
-                      /> : <span role="alert" className="tvk-validation">Save this language in Series Details before uploading.</span>}                    </div>
+                      /> : <span role="alert" className="tvk-validation">Save this language in Series Details before uploading.</span>}
+                      {lang.audioFile && <Button type="button" size="sm" variant="outline" disabled={submitting}
+                        onClick={() => removeEpisodeFile({ kind: "audio", language: lang.language, url: lang.audioFile },
+                          () => updateLangField(lang.language, "audioFile", ""))}>Delete audio</Button>}
+                    </div>
                   ))}
                 </div>
                 <div className="flex justify-end pt-4 mt-6 border-t border-[var(--admin-border)]">

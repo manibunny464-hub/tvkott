@@ -10,7 +10,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import mongoose from 'mongoose';
 import Content from '@/models/Content';
 import s3, { s3UploadSigner } from '@/lib/s3';
-import { deleteAdminMedia, stageStandaloneMovieCleanup, startStandaloneMovieCleanup, transactionsUnavailable } from './admin-media-deletion';
+import { deleteAdminMedia, stageStandaloneMovieCleanup, startStandaloneMediaCleanup, transactionsUnavailable } from './admin-media-deletion';
 
 export const movieQualities = ['360p', '480p', '720p', '1080p', '2160p'];
 const MiB = 1024 * 1024;
@@ -199,7 +199,7 @@ async function deleteMovieQuality(movieId, language, quality, revision) {
       const updated = await slots().findOneAndUpdate({ _id: id, deletingRevision: revision },
         { $unset: { asset: '', deletingRevision: '' } }, { returnDocument: 'after' });
       pending = updated?.upload;
-      await startStandaloneMovieCleanup(queued);
+      await startStandaloneMediaCleanup(queued);
     } else if (slot.upload) {
       await slots().updateOne({ _id: id }, { $unset: { asset: '' } }, { session });
     } else {

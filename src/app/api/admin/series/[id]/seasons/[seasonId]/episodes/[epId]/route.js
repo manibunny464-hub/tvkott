@@ -1,7 +1,8 @@
 import { after } from 'next/server';
 import { requireAdmin } from '@/lib/admin/auth';
-import { readBody, toBoolean } from '@/lib/admin/api';
-import { deleteAdminMedia, softDeleteMediaRecords } from '@/lib/admin/admin-media-deletion';
+import { readBody, softDeletePatch, toBoolean } from '@/lib/admin/api';
+import { deleteAdminMedia, softDeleteMediaRecords, stageStandaloneRecordCleanup, startStandaloneMediaCleanup, transactionsUnavailable } from '@/lib/admin/admin-media-deletion';
+import { episodeFileRemoval } from '@/lib/admin/episode-file-removal';
 import { uploadFormFile } from '@/lib/admin/media';
 import { initialEpisodeUploadFields } from '@/lib/admin/transcoding';
 import { getMasterSettings } from '@/lib/admin/data';
@@ -23,6 +24,43 @@ function hasUploadedFile(file) {
   return Boolean(file && typeof file !== 'string' && Number(file.size || 0) > 0);
 }
 
+async function updateEpisodeMedia(database, query, makePatch) {
+  const storage = episodeVideoStorage((await getMasterSettings())?.storage);
+  const options = { returnDocument: 'after', runValidators: true };
+  try {
+    const result = await database.connection.transaction(async (session) => {
+      const before = await Episode.findOne(query).session(session).lean();
+      if (!before) return { episode: null, queued: [] };
+      const fields = makePatch(before);
+      if (!fields) return { conflict: true, queued: [] };
+      const episode = await Episode.findOneAndUpdate(query, { $set: fields }, { ...options, session });
+      const queued = await queueUnlinkedEpisodeVideos(before, episode, storage, session);
+      const retained = recordMediaKeys([episode], storage);
+      const removed = [...recordMediaKeys([before], storage)]
+        .filter((key) => !managedEpisodeKey(key, storage) && !retained.has(key));
+      queued.push(...await queueDeletedMedia(removed.map((key) => ({ key })), storage, session));
+      return { episode, queued };
+    });
+    if (result.queued.length) after(() => processEpisodeVideoCleanup(result.queued)
+      .catch((error) => console.error('[episode-video-cleanup]', error.message)));
+    return result;
+  } catch (error) {
+    if (!transactionsUnavailable(error)) throw error;
+  }
+
+  const before = await Episode.findOne(query).lean();
+  if (!before) return { episode: null };
+  const fields = makePatch(before);
+  if (!fields) return { conflict: true };
+  const queued = await stageStandaloneRecordCleanup([before], [{ ...before, ...fields }]);
+  const episode = await Episode.findOneAndUpdate(
+    { ...query, updatedAt: before.updatedAt ?? null }, { $set: fields }, options,
+  );
+  if (!episode) return { conflict: true };
+  await startStandaloneMediaCleanup(queued);
+  return { episode };
+}
+
 export async function PUT(request, { params }) {
   const { error } = await requireAdmin(request, ['super_admin', 'editor']);
   if (error) return error;
@@ -30,6 +68,14 @@ export async function PUT(request, { params }) {
   try {
     const { id, seasonId, epId } = await params;
     const { data, formData } = await readBody(request);
+    const query = { _id: epId, seriesId: id, seasonId, isDeleted: { $ne: true } };
+    if (data.mediaAction === 'delete-file') {
+      const database = await dbConnect();
+      const result = await updateEpisodeMedia(database, query, (episode) => episodeFileRemoval(episode, data));
+      if (result.conflict) return validationResponse('That file changed. Reload the episode and try again.', {}, 409);
+      if (!result.episode) return validationResponse('Episode not found.', {}, 404);
+      return Response.json({ success: true, episode: result.episode });
+    }
 
     const episodeNumber = cleanEpisodeNumber(data.episodeNumber);
     if (!episodeNumber) {
@@ -125,27 +171,11 @@ export async function PUT(request, { params }) {
       };
     }
 
-    const query = { _id: epId, seriesId: id, seasonId, isDeleted: { $ne: true } };
     let episode;
-    if (setFields.languages !== undefined) {
-      const settings = await getMasterSettings();
-      const storage = episodeVideoStorage(settings?.storage);
-      const result = await database.connection.transaction(async (session) => {
-        const before = await Episode.findOne(query).session(session).lean();
-        if (!before) return { episode: null, queued: [] };
-        const updated = await Episode.findOneAndUpdate(query, { $set: setFields }, {
-          session, returnDocument: 'after', runValidators: true,
-        });
-        const queued = await queueUnlinkedEpisodeVideos(before, updated, storage, session);
-        const retained = recordMediaKeys([updated], storage);
-        const removed = [...recordMediaKeys([before], storage)]
-          .filter((key) => !managedEpisodeKey(key, storage) && !retained.has(key));
-        queued.push(...await queueDeletedMedia(removed.map((key) => ({ key })), storage, session));
-        return { episode: updated, queued };
-      });
+    if (setFields.languages !== undefined || setFields.thumbnailUrl !== undefined || setFields.videoUrl !== undefined) {
+      const result = await updateEpisodeMedia(database, query, () => setFields);
+      if (result.conflict) return validationResponse('Episode changed while saving. Reload and try again.', {}, 409);
       episode = result.episode;
-      if (result.queued.length) after(() => processEpisodeVideoCleanup(result.queued)
-        .catch((error) => console.error('[episode-video-cleanup]', error.name)));
     } else {
       episode = await Episode.findOneAndUpdate(query, { $set: setFields }, { returnDocument: 'after', runValidators: true });
     }
@@ -174,9 +204,25 @@ export async function DELETE(request, { params }) {
   try {
     const { id, seasonId, epId } = await params;
     await dbConnect();
-    await deleteAdminMedia(async (session) => ({
-      records: await softDeleteMediaRecords(Episode, { _id: epId, seriesId: id, seasonId }, session),
-    }));
+    const query = { _id: epId, seriesId: id, seasonId };
+    try {
+      await deleteAdminMedia(async (session) => ({
+        records: await softDeleteMediaRecords(Episode, query, session),
+      }));
+    } catch (error) {
+      if (!transactionsUnavailable(error)) throw error;
+      const before = await Episode.findOne(query).lean();
+      if (!before) return validationResponse('Episode not found.', {}, 404);
+      if (!before.mediaCleanupRequested) {
+        const queued = await stageStandaloneRecordCleanup([before]);
+        const updated = await Episode.collection.updateOne(
+          { _id: before._id, updatedAt: before.updatedAt ?? null, mediaCleanupRequested: { $ne: true } },
+          { $set: { ...softDeletePatch(), mediaCleanupRequested: true, updatedAt: new Date() } },
+        );
+        if (!updated.matchedCount) return validationResponse('Episode changed while deleting. Reload and try again.', {}, 409);
+        await startStandaloneMediaCleanup(queued);
+      }
+    }
     return Response.json({ success: true });
   } catch (error) {
     console.error('[admin/episodes] DELETE error:', error);
