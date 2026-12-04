@@ -1,5 +1,7 @@
 "use client";
 
+import SponsorAdsTab from "./sponsor-ads-tab";
+
 import { isLocalizationReady } from "@/lib/localization-readiness";
 import Swal from "sweetalert2";
 
@@ -2358,6 +2360,7 @@ function PlansView({ data, loading, refresh, notify }) {
       <div className="mb-6 flex gap-1 rounded-xl bg-[var(--admin-soft)] p-1 w-fit">
         {[
           { id: "plans", label: "Plans" },
+          { id: "sponsors", label: "Sponsor Ads" },
           { id: "banner", label: "Banner" },
           { id: "coupons", label: "Coupons" },
         ].map((tab) => (
@@ -2382,6 +2385,7 @@ function PlansView({ data, loading, refresh, notify }) {
           notify={notify}
         />
       )}
+      {activeTab === "sponsors" && <SponsorAdsTab apiFetch={apiFetch} notify={notify} />}
       {activeTab === "banner" && <BannerTab notify={notify} />}
       {activeTab === "coupons" && (
         <CouponsTab plans={data?.plans || []} notify={notify} />
@@ -2401,9 +2405,14 @@ function PlansTab({ data, loading, refresh, notify }) {
     label: "",
     tagline: "",
     displayOrder: 0,
-    autoRenew: true,
+    autoRenew: false,
     devices: 1,
     tvAccess: false,
+    adsFree: true,
+    premiumContentAccess: true,
+    offlineDownloads: false,
+    videoQuality: "1080p",
+    monthlyDownloadLimit: 0,
   };
   const [form, setForm] = useState(defaultForm);
 
@@ -2426,6 +2435,11 @@ function PlansTab({ data, loading, refresh, notify }) {
       autoRenew: plan.autoRenew ?? true,
       devices: plan.features?.simultaneousDevices ?? 1,
       tvAccess: plan.features?.tvAccess === true,
+      adsFree: plan.features?.adsFree === true,
+      premiumContentAccess: plan.features?.premiumContentAccess !== false,
+      offlineDownloads: plan.features?.offlineDownloads === true,
+      videoQuality: plan.features?.videoQuality || "1080p",
+      monthlyDownloadLimit: plan.features?.monthlyDownloadLimit ?? 0,
     });
     setIsOpen(true);
   }
@@ -2442,7 +2456,7 @@ function PlansTab({ data, loading, refresh, notify }) {
         tagline: form.tagline || "",
         displayOrder: Number(form.displayOrder || 0),
         autoRenew: Boolean(form.autoRenew),
-        features: { simultaneousDevices: Number(form.devices), tvAccess: form.tvAccess },
+        features: { simultaneousDevices: Number(form.devices), tvAccess: form.tvAccess, adsFree: form.adsFree, premiumContentAccess: form.premiumContentAccess, offlineDownloads: form.offlineDownloads, videoQuality: form.videoQuality, monthlyDownloadLimit: Number(form.monthlyDownloadLimit) },
       };
       if (editingPlan) {
         await apiFetch("/api/admin/plans", {
@@ -2542,7 +2556,7 @@ function PlansTab({ data, loading, refresh, notify }) {
                   💡 Simple Subscription Rule
                 </p>
                 <p className="text-[11px] text-[var(--admin-muted)] leading-relaxed">
-                  Subscribed users get full access to watch all non-free episodes and can download any episode marked as <strong>Downloadable</strong> for their plan&apos;s validity days.
+                  Set the actual benefits included in this plan. Downloads also require the title to allow downloading. Existing subscribers keep their purchase-time benefits.
                 </p>
               </div>
 
@@ -2636,36 +2650,26 @@ function PlansTab({ data, loading, refresh, notify }) {
                 </div>
               </div>
 
-              <div className="flex items-center justify-between p-3.5 rounded-xl border border-[var(--admin-border)] bg-[var(--admin-soft)]/50">
-                <label className="grid gap-1">Signed-in devices
-                <input className="admin-input" type="number" min="1" max="10" required value={form.devices}
-                  onChange={(e) => setForm({ ...form, devices: e.target.value })} />
-              </label>
-              <label className="flex items-center gap-2">
-                <input type="checkbox" checked={form.tvAccess} onChange={(e) => setForm({ ...form, tvAccess: e.target.checked })} />
-                Allow TV access
-              </label>
-              <div>
-                  <p className="text-xs font-semibold text-[var(--admin-foreground)]">Auto-renew Subscriptions</p>
-                  <p className="text-[11px] text-[var(--admin-muted)]">Recurring billing via Razorpay</p>
-                </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={form.autoRenew}
-                  onClick={() => setForm((p) => ({ ...p, autoRenew: !p.autoRenew }))}
-                  className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-[var(--admin-primary)] focus:ring-offset-2 ${
-                    form.autoRenew ? "bg-[var(--admin-primary)]" : "bg-[var(--admin-border)]"
-                  }`}
-                >
-                  <span
-                    aria-hidden="true"
-                    className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-md ring-0 transition duration-200 ease-in-out ${
-                      form.autoRenew ? "translate-x-5" : "translate-x-0"
-                    }`}
-                  />
-                </button>
-              </div>
+              <fieldset className="grid grid-cols-2 gap-4 rounded-xl border border-[var(--admin-border)] p-4">
+                <legend className="px-2 text-sm font-semibold">Plan benefits</legend>
+                {[['adsFree', 'Ad-free viewing'], ['premiumContentAccess', 'Premium content'], ['offlineDownloads', 'Offline downloads'], ['tvAccess', 'TV access'], ['autoRenew', 'Auto-renew via Razorpay']].map(([key, label]) => (
+                  <label key={key} className="flex items-center gap-2 text-sm">
+                    <input type="checkbox" checked={form[key]} onChange={e => setForm({ ...form, [key]: e.target.checked })} />{label}
+                  </label>
+                ))}
+                <label className="grid gap-1 text-xs">Maximum quality
+                  <select className="admin-input" value={form.videoQuality} onChange={e => setForm({ ...form, videoQuality: e.target.value })}>
+                    {['480p', '720p', '1080p', '4K'].map(quality => <option key={quality}>{quality}</option>)}
+                  </select>
+                </label>
+                <label className="grid gap-1 text-xs">Signed-in devices
+                  <input className="admin-input" type="number" min="1" max="10" required value={form.devices} onChange={e => setForm({ ...form, devices: e.target.value })} />
+                </label>
+                {form.offlineDownloads && <label className="grid gap-1 text-xs">Monthly download limit (0 = unlimited)
+                  <input className="admin-input" type="number" min="0" required value={form.monthlyDownloadLimit} onChange={e => setForm({ ...form, monthlyDownloadLimit: e.target.value })} />
+                </label>}
+                <p className="col-span-2 text-xs text-[var(--admin-muted)]">Video quality depends on the uploaded title. When auto-renew is off, customers pay once for the selected validity.</p>
+              </fieldset>
             </DialogBody>
 
             <DialogFooter>
@@ -2760,7 +2764,7 @@ function PlansTab({ data, loading, refresh, notify }) {
                         key={i}
                         className="flex items-center gap-1.5 rounded-full bg-[var(--admin-soft)] px-2.5 py-1 text-[11px] font-medium text-[var(--admin-muted)]"
                       >
-                        {f.icon ? (
+                        {/^https?:\/\//.test(f.icon || "") ? (
                           <img
                             src={f.icon}
                             alt=""

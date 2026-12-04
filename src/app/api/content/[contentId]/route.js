@@ -1,3 +1,4 @@
+import { sponsorPlayback } from '@/lib/sponsor-playback';
 import { viewerCatalogQuery } from '@/lib/seriesFilter';
 import { checkTvSession } from '@/lib/tv-pairing';
 import { seasonTrailersByLanguage } from '@/lib/season-trailer-selection';
@@ -242,6 +243,7 @@ export async function GET(request, { params }) {
         content: {
           ...cleanContent(localizedContent),
           ...(playback ? { playback } : {}),
+          sponsorAd: await sponsorPlayback(content, [], resolvedUser?.userId, isUserPremium),
           ...(content.type === 'movie' ? {
             moreLikeThis: (content.movieIds ?? []).map((id) => recommendations.get(String(id))).filter(Boolean),
           } : {}),
@@ -414,6 +416,7 @@ export async function GET(request, { params }) {
       content: {
         ...cleanContent(localizedContent),
         cast,
+        sponsorAd: await sponsorPlayback(content, episodes, resolvedUser?.userId, isUserPremium),
         totalSeasons: activeSeasons.length,
         isAdded,
         addedtolist: isAdded,
@@ -426,7 +429,7 @@ export async function GET(request, { params }) {
         },
         seasons: activeSeasons,
       },
-    });
+    }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     console.error('[/api/content/[contentId]] GET error:', error);
     return Response.json(

@@ -6,7 +6,7 @@ import SubscriptionPlan from '@/models/SubscriptionPlan';
 import Transaction from '@/models/Transaction';
 import { getOrCreateRazorpayPlan } from '@/lib/subscription/razorpayService';
 
-import { validatePlanFeatures } from '@/lib/subscription/featureValidator';
+import { planInput } from '@/lib/subscription/plan-input';
 
 async function listPlans() {
   await dbConnect();
@@ -59,19 +59,7 @@ export async function POST(request) {
     const body = await request.json();
     await dbConnect();
 
-    const plan = await SubscriptionPlan.create({
-      name: body.name,
-      price: Number(body.price || 0),
-      originalPrice: Number(body.originalPrice || body.price || 0),
-      duration: Number(body.duration || 30),
-      label: body.label || '',
-      tagline: body.tagline || '',
-      isActive: body.isActive ?? true,
-      autoRenew: body.autoRenew ?? true,
-      features: validatePlanFeatures(body.features),
-      razorpayPlanId: body.razorpayPlanId || '',
-      displayOrder: Number(body.displayOrder || 0),
-    });
+    const plan = await SubscriptionPlan.create({ ...planInput(body), razorpayPlanId: '' });
 
     if (plan.autoRenew && plan.price > 0 && !plan.razorpayPlanId) {
       try {
@@ -104,24 +92,9 @@ export async function PUT(request) {
       return Response.json({ success: false, message: 'Plan not found' }, { status: 404 });
     }
 
-    const updateFields = {
-      name: body.name,
-      price: Number(body.price || 0),
-      originalPrice: Number(body.originalPrice || body.price || 0),
-      duration: Number(body.duration || 30),
-      label: body.label || '',
-      tagline: body.tagline || '',
-      isActive: body.isActive ?? true,
-      autoRenew: body.autoRenew ?? true,
-      displayOrder: Number(body.displayOrder || 0),
-    };
-
-    if (body.features !== undefined) {
-      updateFields.features = validatePlanFeatures({ ...existingPlan.toObject().features, ...body.features });
-    }
-
-    if (body.razorpayPlanId !== undefined) {
-      updateFields.razorpayPlanId = body.razorpayPlanId;
+    const updateFields = planInput(body, existingPlan.toObject());
+    if (updateFields.price !== existingPlan.price || updateFields.duration !== existingPlan.duration) {
+      updateFields.razorpayPlanId = '';
     }
 
     const plan = await SubscriptionPlan.findByIdAndUpdate(
@@ -151,6 +124,9 @@ export async function DELETE(request) {
 
   const { id } = await request.json();
   await dbConnect();
+  if (await Subscription.exists({ planId: id })) {
+    return Response.json({ success: false, message: 'This plan has subscribers. Hide it instead to preserve their access and history.' }, { status: 409 });
+  }
   await SubscriptionPlan.findByIdAndDelete(id);
   return Response.json({ success: true });
 }

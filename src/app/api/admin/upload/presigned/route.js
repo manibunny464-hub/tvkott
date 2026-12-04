@@ -23,6 +23,13 @@ export async function POST(request) {
       );
     }
 
+    if (folder === 'sponsors') {
+      const { error } = await requireAdmin(request, ['super_admin']);
+      if (error) return error;
+      if (!['video/mp4', 'video/webm'].includes(contentType) || !/\.(mp4|webm)$/i.test(filename)) {
+        return Response.json({ success: false, message: 'Choose an MP4 or WebM sponsor video.' }, { status: 400 });
+      }
+    }
     if (folder === 'trailers') {
       const { error } = await requireAdmin(request, 'trailers');
       if (error) return error;
@@ -52,7 +59,7 @@ export async function POST(request) {
 
     const cleanFilename = filename.replace(/[^a-zA-Z0-9.-]/g, '_').slice(0, folder === 'artists' ? 200 : undefined);
     const prefix = folder === 'artists' ? 'posters/artists' : folder;
-    const uniqueName = ['trailers', 'artists', 'episodes'].includes(folder);
+    const uniqueName = ['trailers', 'artists', 'episodes', 'sponsors'].includes(folder);
     const key = `${prefix}/${uniqueName ? randomUUID() : Date.now()}-${cleanFilename}`;
 
     const command = new PutObjectCommand({
