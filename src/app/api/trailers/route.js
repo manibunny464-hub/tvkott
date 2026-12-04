@@ -5,6 +5,8 @@ import SeasonTrailer from '@/models/SeasonTrailer';
 import Content from '@/models/Content';
 import Season from '@/models/Season';
 import { getUserPreferredLanguages } from '@/lib/userLanguages';
+import { getMasterSettings } from '@/lib/admin/data';
+import { trailerPlaybackUrl } from '@/lib/trailer-playback';
 
 function resolveUrl(raw) {
   if (!raw) return null;
@@ -49,10 +51,10 @@ export async function GET(request) {
         .populate({ path: 'seasonId', select: 'seasonNumber title poster' })
         .sort({ createdAt: -1, _id: -1 })
         .lean(),
-      Content.find(await viewerCatalogQuery({ type: 'movie', isActive: true, isDeleted: { $ne: true },
+      Content.find({ type: 'movie', isActive: true, isDeleted: { $ne: true },
         isComingSoon: { $ne: true },
         ...(preferredLangs.length ? { language: { $in: preferredLangs } } : {}),
-      })).select('title posterUrl bannerUrl thumbnailUrl genres ageRating description releaseYear type createdAt trailerUrl +primaryLanguage +publishedMovie +localizations +inactiveMovieLanguages').lean(),
+      }).select('title posterUrl bannerUrl thumbnailUrl genres ageRating description releaseYear type createdAt trailerUrl videoUrl +primaryLanguage +publishedMovie +localizations +inactiveMovieLanguages').lean(),
     ]);
 
     const resolvedTrailers = trailers.map((t) => {
@@ -69,6 +71,7 @@ export async function GET(request) {
 
       return {
         _id: t._id,
+        hasFullMovie: Boolean(t.seriesId), // seriesIds already passed viewerCatalogQuery's playable checks.
         createdAt: t.createdAt,
         badge: t.createdAt && new Date(t.createdAt).getTime() > Date.now() - 14 * 86400000 ? 'NEW' : '',
         eyebrow: (Array.isArray(t.seriesId?.cast) ? t.seriesId.cast[0]?.name : t.seriesId?.cast?.actors?.[0]?.name) || '',
@@ -109,6 +112,12 @@ export async function GET(request) {
       resolvedTrailers.push({
         _id: movie._id, language: variant.language, createdAt: movie.createdAt,
         videoUrl: resolveUrl(variant.trailerUrl || movie.trailerUrl),
+        // Availability is independent of subscription access. Never expose media keys.
+        hasFullMovie: movie.publishedMovie != null
+          ? (variant.files || []).some(file =>
+              typeof file.bucket === 'string' && file.bucket.trim() &&
+              typeof file.key === 'string' && file.key.trim())
+          : typeof movie.videoUrl === 'string' && movie.videoUrl.trim().length > 0,
         series: { _id: movie._id, type: 'movie', title: variant.title || movie.title,
           poster: resolveUrl(variant.posterUrl || movie.posterUrl),
           banner: resolveUrl(movie.bannerUrl), thumbnail: resolveUrl(movie.thumbnailUrl),
@@ -119,9 +128,15 @@ export async function GET(request) {
     }
     resolvedTrailers.sort((a, b) => (new Date(b.createdAt).getTime() || 0) -
       (new Date(a.createdAt).getTime() || 0) || String(b._id).localeCompare(String(a._id)));
-    const totalPages = Math.ceil(resolvedTrailers.length / limit);
+    const { storage } = await getMasterSettings();
+    const playableTrailers = (await Promise.all(resolvedTrailers.map(async trailer => {
+      const videoUrl = await trailerPlaybackUrl(trailer.videoUrl, storage);
+      return videoUrl ? { ...trailer, videoUrl } : null;
+    }))).filter(Boolean);
+    const totalPages = Math.ceil(playableTrailers.length / limit);
 
-    return Response.json({ success: true, trailers: resolvedTrailers.slice(skip, skip + limit), page, totalPages });
+    return Response.json({ success: true, trailers: playableTrailers.slice(skip, skip + limit), page, totalPages },
+      { headers: { 'Cache-Control': 'private, no-store' } });
   } catch (err) {
     console.error('[public API/trailers] GET error:', err);
     return Response.json(

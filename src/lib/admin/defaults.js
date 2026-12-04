@@ -1,7 +1,7 @@
 export const ADMIN_COOKIE_NAME = 'tvk_admin_session';
 
 export const defaultAdminSettings = {
-  platformName: 'TVK OTT Admin',
+  platformName: 'TVK OTT',
   tagline: 'Small wings, big emotions',
   logoUrl: '',
   faviconUrl: '',
