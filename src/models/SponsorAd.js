@@ -11,6 +11,8 @@ const midRollSchema = new mongoose.Schema({
 
 const schema = new mongoose.Schema({
   key: { type: String, default: 'preroll', unique: true },
+  contentId: { type: mongoose.Schema.Types.ObjectId, ref: 'Content', default: null },
+  mode: { type: String, enum: ['inherit', 'custom', 'disabled'], default: 'custom' },
   enabled: { type: Boolean, default: false },
   title: { type: String, trim: true, default: '' },
   videoKey: { type: String, default: '' },
