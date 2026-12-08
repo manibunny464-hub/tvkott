@@ -7758,7 +7758,30 @@ function MovieEditor({ editing, media, subtitles, onSaved, notify, canEdit }) {
   const [bannerFile, setBannerFile] = useState(null);
   const duration = movieMedia.find((row) => row.asset?.duration)?.asset.duration ?? editing?.duration;
   const [credits, setCredits] = useState(null);
-  const storedCredits = editing?.cast && !Array.isArray(editing.cast) ? editing.cast : {};
+  const [creditTypes, setCreditTypes] = useState([]);
+  const [creditTypesError, setCreditTypesError] = useState("");
+  useEffect(() => {
+    let active = true;
+    fetch("/api/admin/artist-types", { cache: "no-store" })
+      .then(async (response) => {
+        const data = await readJsonResponse(response);
+        if (!response.ok) throw new Error(data.message || "Artist types could not be loaded.");
+        if (active) setCreditTypes(data.types);
+      })
+      .catch((error) => { if (active) setCreditTypesError(error.message); });
+    return () => { active = false; };
+  }, []);
+  const storedCredits = Array.isArray(editing?.cast) ? { legacy: editing.cast } : editing?.cast || {};
+  const currentCredits = credits || storedCredits;
+  const builtInCredits = [["actors", "actor", "Actors"], ["directors", "director", "Directors"], ["writers", "writer", "Writers"]];
+  const customCredits = currentCredits.additional || [];
+  const customTypes = creditTypes.filter(({ key, isActive }) =>
+    isActive && !builtInCredits.some(([, type]) => type === key));
+  const customFields = [
+    ...customTypes,
+    ...customCredits.filter(({ type }) => !customTypes.some(({ key }) => key === type))
+      .map(({ type, label }) => ({ key: type, name: creditTypes.find(({ key }) => key === type)?.name || label, isActive: false })),
+  ];
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
@@ -8014,17 +8037,33 @@ function MovieEditor({ editing, media, subtitles, onSaved, notify, canEdit }) {
                 <h2 className="font-semibold">Cast &amp; Crew</h2>
                 <Link href="/admin/artists" className="text-sm text-[var(--admin-primary)]">People directory</Link>
               </div>
-              {Array.isArray(editing?.cast) && editing.cast.length > 0 && !credits && (
+              {currentCredits.legacy?.length > 0 && (
                 <ul className="space-y-1 text-sm text-[var(--admin-muted)]">
-                  {editing.cast.map((member, index) => <li key={index}>{member.name || String(member)}{member.role ? ` · ${member.role}` : ""}</li>)}
+                  {currentCredits.legacy.map((member, index) => <li key={index}>{member.name || String(member)}{member.role ? ` · ${member.role}` : ""}</li>)}
                 </ul>
               )}
+              {creditTypesError && <p role="alert" className="text-sm text-red-700">{creditTypesError}</p>}
               <div className="grid gap-4 md:grid-cols-3">
-                {[["actors", "actor", "Actors"], ["directors", "director", "Directors"], ["writers", "writer", "Writers"]].map(([key, type, label]) => (
+                {builtInCredits.map(([key, type, label]) => (
                   <ArtistSearchDropdown key={key} label={label} placeholder="Search people" type={type}
-                    selected={((credits || storedCredits)[key] || []).map((person) => ({ ...person, _id: person.artistId || person._id }))}
-                    onChange={(people) => setCredits({ ...(credits || storedCredits), [key]: people.map((person) => ({ ...person, artistId: person.artistId || person._id })) })}
+                    selected={(currentCredits[key] || []).map((person) => ({ ...person, _id: person.artistId || person._id }))}
+                    onChange={(people) => setCredits((previous) => ({ ...(previous || storedCredits), [key]: people.map((person) => ({ ...person, artistId: person.artistId || person._id })) }))}
                     disabled={submitting} notify={notify} />
+                ))}
+                {customFields.map(({ key, name, isActive }) => (
+                  <ArtistSearchDropdown key={key} label={name} placeholder="Search people" type={key}
+                    selected={(customCredits.find(({ type }) => type === key)?.people || []).map((person) => ({ ...person, _id: person.artistId }))}
+                    onChange={(people) => setCredits((previous) => {
+                      const current = previous || storedCredits;
+                      const additional = (current.additional || []).filter(({ type }) => type !== key);
+                      if (people.length) additional.push({
+                        type: key,
+                        label: name,
+                        people: people.map(({ _id, name, photo }) => ({ artistId: _id, name, photo })),
+                      });
+                      return { ...current, additional };
+                    })}
+                    disabled={submitting} allowSearch={isActive} notify={notify} />
                 ))}
               </div>
             </section>
@@ -18593,7 +18632,8 @@ function ArtistSearchDropdown({
   placeholder,
   selected = [], // Array of { _id, name, photo }
   onChange,
-  type, // "actor" | "director" | "writer"
+  type,
+  allowSearch = true,
   disabled = false,
   notify,
 }) {
@@ -18667,9 +18707,9 @@ function ArtistSearchDropdown({
         <div className="flex h-10 w-full items-center justify-between rounded-[var(--radius-sm)] border border-[var(--admin-border)] bg-[var(--admin-surface)] px-3 text-sm text-[var(--admin-foreground)] outline-none transition focus-within:border-[var(--admin-primary)] focus-within:ring-2 focus-within:ring-[color-mix(in_srgb,var(--admin-primary)_18%,transparent)]">
           <input
             type="text"
-            placeholder={placeholder}
+            placeholder={allowSearch ? placeholder : "Inactive artist type"}
             value={query}
-            disabled={disabled}
+            disabled={disabled || !allowSearch}
             onChange={(e) => {
               setQuery(e.target.value);
               setIsOpen(true);
@@ -18686,12 +18726,12 @@ function ArtistSearchDropdown({
             <ChevronDown
               size={16}
               className="text-[var(--admin-muted)] shrink-0 cursor-pointer"
-              onClick={() => setIsOpen(!isOpen)}
+              onClick={() => { if (!disabled && allowSearch) setIsOpen(!isOpen); }}
             />
           )}
         </div>
 
-        {isOpen && (
+        {isOpen && !disabled && allowSearch && (
           <>
             <div
               className="fixed inset-0 z-40"

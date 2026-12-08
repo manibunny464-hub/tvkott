@@ -40,6 +40,7 @@ export const recordMediaPaths = [
   'localizations.posterUrl', 'localizations.bannerUrl', 'localizations.thumbnailUrl', 'localizations.trailerUrl',
   'publishedMovie.posterUrl', 'publishedMovie.bannerUrl', 'publishedMovie.thumbnailUrl', 'publishedMovie.trailerUrl',
   'publishedMovie.files.key', 'cast.photo', 'cast.imageUrl', 'cast.actors.photo', 'cast.directors.photo', 'cast.writers.photo',
+  'cast.additional.people.photo', 'cast.legacy.imageUrl',
   'languages.thumbnailUrl', 'languages.subtitleFile', 'languages.audioFile', 'languages.videoUrl', 'languages.videoKey',
   'languages.videoFiles.videoKey', 'languages.videoFiles.videoUrl',
   ...['2160p', '1080p', '720p', '480p', '360p'].flatMap((quality) =>

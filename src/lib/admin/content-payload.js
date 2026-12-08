@@ -22,25 +22,21 @@ export async function buildContentPayload({ data, formData, type }) {
   try {
     if (data.cast) {
       const parsed = typeof data.cast === 'string' ? JSON.parse(data.cast) : data.cast;
-      if (parsed && (parsed.actors || parsed.directors || parsed.writers)) {
-        // new structured cast format
+      if (parsed && (parsed.actors || parsed.directors || parsed.writers || parsed.additional || parsed.legacy)) {
+        const credit = ({ artistId, name, photo }) => ({ artistId, name: name || '', photo: photo || '' });
         castPayload = {
-          actors: (parsed.actors || []).map(a => ({
-            artistId: a.artistId,
-            name: a.name || '',
-            photo: a.photo || '',
-          })),
-          directors: (parsed.directors || []).map(d => ({
-            artistId: d.artistId,
-            name: d.name || '',
-            photo: d.photo || '',
-          })),
-          writers: (parsed.writers || []).map(w => ({
-            artistId: w.artistId,
-            name: w.name || '',
-            photo: w.photo || '',
-          })),
+          actors: (parsed.actors || []).map(credit),
+          directors: (parsed.directors || []).map(credit),
+          writers: (parsed.writers || []).map(credit),
         };
+        if (type === 'movie') {
+          if (Array.isArray(parsed.legacy)) castPayload.legacy = parsed.legacy;
+          if (Array.isArray(parsed.additional)) {
+            castPayload.additional = parsed.additional
+              .filter((group) => typeof group?.type === 'string' && typeof group.label === 'string' && Array.isArray(group.people))
+              .map(({ type, label, people }) => ({ type, label, people: people.map(credit) }));
+          }
+        }
       } else {
         // fallback to legacy array parsing
         const parsedArray = Array.isArray(parsed) ? parsed : toArray(data.cast);
@@ -152,6 +148,8 @@ export function buildContentFilters(searchParams, type) {
       { genres: { $regex: search, $options: 'i' } },
       { 'cast.actors.name': { $regex: search, $options: 'i' } },
       { 'cast.directors.name': { $regex: search, $options: 'i' } },
+      { 'cast.additional.people.name': { $regex: search, $options: 'i' } },
+      { 'cast.legacy.name': { $regex: search, $options: 'i' } },
       { 'cast.writers.name': { $regex: search, $options: 'i' } }
     ];
   }

@@ -220,7 +220,14 @@ export async function GET(request, { params }) {
           name: w.name || '',
           imageUrl: resolveUrl(w.photo) || null,
         }));
-        cast = [...actors, ...directors, ...writers];
+        const additional = (content.cast.additional || []).flatMap(({ label, people }) =>
+          people.map(({ name, photo }) => ({ role: label, name, imageUrl: resolveUrl(photo) || null })));
+        const legacy = (content.cast.legacy || []).map((member) => ({
+          role: member.role || '',
+          name: member.name || (typeof member === 'string' ? member : ''),
+          imageUrl: resolveUrl(member.imageUrl) || null,
+        }));
+        cast = [...actors, ...directors, ...writers, ...additional, ...legacy];
       }
     }
 
