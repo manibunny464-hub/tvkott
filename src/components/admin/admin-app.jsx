@@ -1766,7 +1766,6 @@ function Header({
                 {[
                   "seasons",
                   "episodes",
-                  "trailers-admin",
                   "banners",
                   "bulk-episodes",
                 ].includes(activeView) && (
@@ -17321,9 +17320,12 @@ function TrailerLibrary(props) {
     }
   }, [linkedMovie, linkedSeries, uploadFocus, props.setSelectedSeriesId]);
   return <>
-    <div className="mx-auto flex max-w-[1580px] gap-2 px-4 pt-5 sm:px-6" role="group" aria-label="Trailer type">
-      <Button type="button" variant={type === "movie" ? "primary" : "outline"} aria-pressed={type === "movie"} onClick={() => setType("movie")}>Movie Trailers</Button>
-      <Button type="button" variant={type === "season" ? "primary" : "outline"} aria-pressed={type === "season"} onClick={() => setType("season")}>Series Trailers</Button>
+    <div className="mx-auto flex max-w-[1580px] flex-wrap items-center justify-between gap-4 px-4 pt-6 sm:px-6">
+      <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">Trailer Management</h1>
+      <div className="flex flex-wrap gap-1 rounded-lg border border-[var(--admin-border)] bg-[var(--admin-soft)] p-1" role="group" aria-label="Trailer type">
+        <Button type="button" variant={type === "movie" ? "primary" : "ghost"} aria-pressed={type === "movie"} onClick={() => setType("movie")}><Film size={16} aria-hidden="true" /> Movie Trailers</Button>
+        <Button type="button" variant={type === "season" ? "primary" : "ghost"} aria-pressed={type === "season"} onClick={() => setType("season")}><Tv size={16} aria-hidden="true" /> Series Trailers</Button>
+      </div>
     </div>
     {type === "season" ? <TrailersView {...props} /> : <MovieTrailersView notify={props.notify} />}
   </>;
@@ -17376,17 +17378,18 @@ function MovieTrailersView({ notify }) {
   const movieTitle = movie && primaryCatalogDetails(movie).title;
 
   return <PageShell>
-    <Card><CardContent className="space-y-4 p-5">
-      <form onSubmit={searchMovies} className="flex max-w-xl items-end gap-2">
-        <label className="flex-1 text-sm">Find a movie
+    <Card><CardContent className="space-y-5 p-4 sm:p-5">
+      <div className="grid items-end gap-4 md:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)_minmax(0,0.8fr)]">
+      <form onSubmit={searchMovies} className="flex min-w-0 items-end gap-2">
+        <label className="min-w-0 flex-1 text-sm font-semibold">Find a movie
           <Input className="mt-1" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search by title" />
         </label>
         <Button type="submit">Search</Button>
       </form>
       {error ? <p role="alert" className="tvk-validation text-sm">{error}</p> : !list ? <p role="status" className="text-sm">Loading movies…</p> : (
         <>
-          <label className="block max-w-xl text-sm">Movie
-            <Select className="mt-1" value={movie?._id || ""} onChange={(event) => {
+          <label className="block min-w-0 text-sm font-semibold">Movie
+            <Select className="mt-1" disabled={!list.movies.length && !movie} value={movie?._id || ""} onChange={(event) => {
               const id = event.target.value;
               setMovie(list.movies.find((item) => item._id === id) || null);
               setLanguage("");
@@ -17396,18 +17399,21 @@ function MovieTrailersView({ notify }) {
               {list.movies.map((item) => <option key={item._id} value={item._id}>{primaryCatalogDetails(item).title}</option>)}
             </Select>
           </label>
-          {!list.movies.length && <p className="text-sm text-[var(--admin-muted)]">No movies match this search.</p>}
-          {list.pagination?.total > list.movies.length && <p className="text-sm text-[var(--admin-muted)]">Search by title to narrow the results.</p>}
         </>
       )}
-      {movie && (row ? <>
-        <label className="block max-w-xl text-sm">Language
-          <Select className="mt-1" value={row.language} onChange={(event) => setLanguage(event.target.value)}>
+        <label className="block min-w-0 text-sm font-semibold">Language
+          <Select className="mt-1" disabled={!row} value={row?.language || ""} onChange={(event) => setLanguage(event.target.value)}>
+            {!row && <option value="">Select a movie first</option>}
             {rows.map((item) => <option key={item.language} value={item.language}>
               {languageNames.of(item.language.replaceAll("_", "-"))}{item.language === movie.primaryLanguage ? " · Primary" : ""}
             </option>)}
           </Select>
         </label>
+      </div>
+      {list && !list.movies.length && <p role="status" className="text-sm text-[var(--admin-muted)]">No movies match this search.</p>}
+      {list?.pagination?.total > list?.movies.length && <p className="text-sm text-[var(--admin-muted)]">Search by title to narrow the results.</p>}
+      {!movie && !!list?.movies.length && <EmptyState icon={Clapperboard} title="Select a movie" description="Choose a title to view or upload its trailer." />}
+      {movie && (row ?
         <MovieTrailerEditor key={`${movie._id}:${row.language}`} movie={movie} row={row} notify={notify}
           onSaved={(trailerUrl) => {
             setMovie((current) => current?._id === movie._id ? { ...current, localizations: current.localizations.map((item) =>
@@ -17416,7 +17422,7 @@ function MovieTrailersView({ notify }) {
               ? { ...item, localizations: item.localizations.map((locale) => locale.language === row.language ? { ...locale, trailerUrl } : locale) }
               : item) }));
           }} />
-      </> : <p role="alert" className="tvk-validation text-sm">Save a language in Movie Details first.</p>)}
+        : <p role="alert" className="tvk-validation text-sm">Save a language in Movie Details first.</p>)}
     </CardContent></Card>
   </PageShell>;
 }
@@ -17505,6 +17511,8 @@ function MovieTrailerEditor({ movie, row, onSaved, notify }) {
   const scope = JSON.stringify(["movie-trailer", movie._id, row.language]);
   const [file, setFile] = useState(null);
   const [inputVersion, setInputVersion] = useState(0);
+  const fileInput = useRef(null);
+  const [failedPreview, setFailedPreview] = useState(null);
   const [saving, setSaving] = useUploadField(scope, "saving", false);
   const [uploadPercent, setUploadPercent] = useUploadField(scope, "progress", null);
   const [uploaded, setUploaded] = useState(null);
@@ -17528,7 +17536,7 @@ function MovieTrailerEditor({ movie, row, onSaved, notify }) {
       body.set("trailerAction", remove ? "remove" : "save");
       body.set("language", row.language);
       if (!remove) {
-        if (file && file.type && !file.type.startsWith("video/")) throw new Error("Choose a valid video file.");
+        if (!file || !/\.(mp4|webm)$/i.test(file.name)) throw new Error("Choose an MP4 or WebM trailer.");
         setUploadPercent(0);
         const asset = uploaded?.file === file ? uploaded : {
           ...await uploadToS3(file, "trailers", setUploadPercent, {
@@ -17545,6 +17553,7 @@ function MovieTrailerEditor({ movie, row, onSaved, notify }) {
       const result = await readJsonResponse(await fetch(`/api/admin/movies/${movie._id}`, { method: "PUT", body }));
       if (!result.success) throw new Error(result.message || "Could not save the trailer.");
       setUrl(result.trailerUrl);
+      setFailedPreview(null);
       onSaved(result.trailerUrl);
       clearFile();
       for (const key of apiCache.keys()) {
@@ -17559,23 +17568,67 @@ function MovieTrailerEditor({ movie, row, onSaved, notify }) {
     }
   }
 
-  return <section className="space-y-3 border-t border-[var(--admin-border)] pt-4">
-    <label className="block text-sm">Trailer video
-      <Input key={inputVersion} className="mt-1" type="file" accept="video/*,.mkv,.mov,.avi,.m4v,.flv,.wmv,.ts" disabled={saving}
-        onChange={(event) => { setFile(event.target.files[0] ?? null); setUploaded(null); setUploadPercent(null); setError(""); }} />
-    </label>
-    {saving && uploadPercent !== null && <VideoUploadProgress percent={uploadPercent} label={uploadPercent === 100 ? "Saving trailer" : "Uploading"} />}
-    {url && <video key={url} controls playsInline preload="metadata" className="aspect-video w-full max-h-60 rounded-lg bg-black"
-      src={`/api/admin/trailers/${movie._id}/preview?language=${encodeURIComponent(row.language)}&revision=${encodeURIComponent(url)}`}
-      onError={() => setError("The trailer is saved, but the preview could not load. Reload the page and try again.")} />}
-    {error && <p role="alert" className="tvk-validation text-sm">{error}</p>}
-    <div className="flex flex-wrap gap-2">
-      <Button type="button" disabled={!file || saving} onClick={() => save(false)}>{saving ? "Saving…" : "Save trailer"}</Button>
-      {file && <Button type="button" variant="outline" disabled={saving} onClick={clearFile}>Remove selected file</Button>}
-      {url && <Button type="button" variant="outline" disabled={saving} onClick={() => save(true)}>Remove saved trailer</Button>}
+  return <section className="space-y-5 border-t border-[var(--admin-border)] pt-5">
+    <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
+      <div className="min-w-0 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-base font-semibold">Trailer preview</h2>
+          <span role="status" className={cn("rounded-full px-2.5 py-1 text-xs font-semibold",
+            url ? "bg-emerald-100 text-emerald-800" : "bg-[var(--admin-soft)] text-[var(--admin-muted)]")}>
+            {url ? "Saved trailer" : "No saved trailer"}
+          </span>
+        </div>
+        {url && failedPreview !== url ? <video key={url} aria-label="Saved trailer preview" controls playsInline preload="metadata"
+          className="aspect-video w-full rounded-lg bg-black"
+          src={`/api/admin/trailers/${movie._id}/preview?language=${encodeURIComponent(row.language)}&revision=${encodeURIComponent(url)}`}
+          onError={() => setFailedPreview(url)} /> : (
+          <div className="flex aspect-video flex-col items-center justify-center gap-3 rounded-lg border border-[var(--admin-border)] bg-[var(--admin-soft)] p-4 text-center text-sm text-[var(--admin-muted)]">
+            <Clapperboard size={26} aria-hidden="true" />
+            {url ? <><p role="status">The saved trailer preview could not load.</p>
+              <Button type="button" variant="outline" onClick={() => setFailedPreview(null)}>Retry preview</Button></>
+              : <p>Save a trailer to preview it here.</p>}
+          </div>
+        )}
+      </div>
+      <div className="min-w-0 space-y-4 rounded-lg border border-[var(--admin-border)] p-4">
+        <h2 className="text-base font-semibold">{url ? "Replace trailer" : "Upload trailer"}</h2>
+        <div className="space-y-2 rounded-lg border border-dashed border-[var(--admin-border)] bg-[var(--admin-soft)] p-4">
+          <input ref={fileInput} key={inputVersion} hidden type="file" accept="video/mp4,video/webm,.mp4,.webm" disabled={saving}
+            onChange={(event) => {
+              const next = event.target.files[0];
+              if (!next) return;
+              setUploaded(null);
+              setUploadPercent(null);
+              if (!/\.(mp4|webm)$/i.test(next.name)) {
+                clearFile();
+                setError("Choose an MP4 or WebM trailer.");
+                return;
+              }
+              setFile(next);
+              setError("");
+            }} />
+          <Button type="button" variant="outline" disabled={saving} onClick={() => fileInput.current?.click()}>
+            <UploadCloud size={16} aria-hidden="true" /> {file ? "Change file" : "Choose video"}
+          </Button>
+          <p className="break-words text-sm text-[var(--admin-muted)]" aria-live="polite">
+            {file ? `${file.name} · ${(file.size / 1024 / 1024).toFixed(1)} MB` : "MP4 or WebM"}
+          </p>
+        </div>
+        {saving && uploadPercent !== null && <VideoUploadProgress percent={uploadPercent} label={uploadPercent === 100 ? "Saving trailer" : "Uploading trailer"} />}
+        {error && <p role="alert" className="tvk-validation text-sm">{error}</p>}
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" disabled={!file || saving} onClick={() => save(false)}>
+            {saving ? "Saving…" : url ? "Save replacement" : "Save trailer"}
+          </Button>
+          {file && <Button type="button" variant="outline" disabled={saving} onClick={() => { clearFile(); setError(""); }}>Clear selection</Button>}
+        </div>
+        <p className="text-sm text-[var(--admin-muted)]">Saved trailers can appear in the app while the movie is still a draft.</p>
+        {url && <div className="border-t border-[var(--admin-border)] pt-3">
+          <Button type="button" variant="outline" className="text-red-700" disabled={saving} onClick={() => save(true)}>Delete saved trailer</Button>
+        </div>}
+      </div>
     </div>
-    <TrailerEngagement id={movie._id} language={row.language} notify={notify} />
-    {movie.isActive && <p className="text-sm text-[var(--admin-muted)]">Publish this language in Movie Studio to apply trailer changes to the live movie.</p>}
+    {url && <TrailerEngagement id={movie._id} language={row.language} notify={notify} />}
   </section>;
 }
 
