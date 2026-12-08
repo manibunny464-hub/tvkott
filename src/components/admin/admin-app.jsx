@@ -1544,24 +1544,11 @@ function Sidebar({
                     const Icon = item.icon;
                     const active = item.view === activeView;
 
-                    // Generate proper href (appending series query param if present)
                     let targetHref = item.href;
-                    if (selectedSeriesId) {
+                    if (selectedSeriesId && item.view === "banners") {
                       const activeSeries = seriesList.find(s => (s._id || s.id) === selectedSeriesId);
                       const slug = activeSeries?.slug || String(activeSeries?.title || "").toLowerCase().replace(/[^a-z0-9]+/g, '-');
-                      if (slug) {
-                        if (item.view === "trailers-admin") {
-                          targetHref = `/admin/trailers-admin?series=${slug}`;
-                        } else if (item.view === "banners") {
-                          targetHref = `/admin/banners?series=${slug}`;
-                        }
-                      } else {
-                        if (item.view === "trailers-admin") {
-                          targetHref = `/admin/trailers-admin?seriesId=${selectedSeriesId}`;
-                        } else if (item.view === "banners") {
-                          targetHref = `/admin/banners?seriesId=${selectedSeriesId}`;
-                        }
-                      }
+                      targetHref = slug ? `/admin/banners?series=${slug}` : `/admin/banners?seriesId=${selectedSeriesId}`;
                     }
 
                     return (
@@ -17307,17 +17294,21 @@ function AuditView() {
 }
 
 function TrailerLibrary(props) {
-  const [type, setType] = useState(props.selectedSeriesId ? "season" : "movie");
   const uploadQuery = useSearchParams();
   const linkedSeries = uploadQuery.get("seriesId");
   const linkedMovie = uploadQuery.get("movieId");
   const uploadFocus = uploadQuery.get("uploadFocus");
+  const tab = uploadQuery.get("tab");
+  const type = tab === "series" || (tab !== "movies" && !linkedMovie && (linkedSeries || uploadQuery.get("series"))) ? "season" : "movie";
+
+  function setType(next) {
+    const url = new URL(window.location.href);
+    url.searchParams.set("tab", next === "season" ? "series" : "movies");
+    window.history.replaceState(null, "", url);
+  }
+
   useEffect(() => {
-    if (linkedMovie) setType("movie");
-    else if (linkedSeries) {
-      setType("season");
-      props.setSelectedSeriesId(linkedSeries);
-    }
+    if (!linkedMovie && linkedSeries) props.setSelectedSeriesId(linkedSeries);
   }, [linkedMovie, linkedSeries, uploadFocus, props.setSelectedSeriesId]);
   return <>
     <div className="mx-auto flex max-w-[1580px] flex-wrap items-center justify-between gap-4 px-4 pt-6 sm:px-6">
