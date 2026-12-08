@@ -7,6 +7,7 @@ import Season from '@/models/Season';
 import { getUserPreferredLanguages } from '@/lib/userLanguages';
 import { getMasterSettings } from '@/lib/admin/data';
 import { trailerPlaybackUrl } from '@/lib/trailer-playback';
+import { movieTrailerVariants } from '@/lib/movie-trailer-variants';
 
 function resolveUrl(raw) {
   if (!raw) return null;
@@ -27,10 +28,12 @@ export async function GET(request) {
 
     await dbConnect();
 
-    const seriesIds = await Content.distinct('_id', await viewerCatalogQuery({
-      type: 'series', isActive: true, isDeleted: { $ne: true },
-      ...(preferredLangs.length ? { language: { $in: preferredLangs } } : {}),
-    }));
+    const seriesFilter = { type: 'series', isDeleted: { $ne: true } };
+    const [seriesIds, playableSeriesIds] = await Promise.all([
+      Content.distinct('_id', seriesFilter),
+      viewerCatalogQuery({ ...seriesFilter, isActive: true }).then((query) => Content.distinct('_id', query)),
+    ]);
+    const playableSeries = new Set(playableSeriesIds.map(String));
 
     const trailerQuery = {
       seriesId: { $in: seriesIds },
@@ -51,10 +54,8 @@ export async function GET(request) {
         .populate({ path: 'seasonId', select: 'seasonNumber title poster' })
         .sort({ createdAt: -1, _id: -1 })
         .lean(),
-      Content.find({ type: 'movie', isActive: true, isDeleted: { $ne: true },
-        isComingSoon: { $ne: true },
-        ...(preferredLangs.length ? { language: { $in: preferredLangs } } : {}),
-      }).select('title posterUrl bannerUrl thumbnailUrl genres ageRating description releaseYear type createdAt trailerUrl videoUrl +primaryLanguage +publishedMovie +localizations +inactiveMovieLanguages').lean(),
+      Content.find({ type: 'movie', isDeleted: { $ne: true } })
+        .select('title posterUrl bannerUrl thumbnailUrl genres ageRating description releaseYear type createdAt isActive isComingSoon trailerUrl videoUrl +primaryLanguage +publishedMovie +localizations +inactiveMovieLanguages').lean(),
     ]);
 
     const resolvedTrailers = trailers.map((t) => {
@@ -67,11 +68,11 @@ export async function GET(request) {
         }
       }
 
-      if (!videoUrl) return null;
+      if (!videoUrl || !t.seriesId) return null;
 
       return {
         _id: t._id,
-        hasFullMovie: Boolean(t.seriesId), // seriesIds already passed viewerCatalogQuery's playable checks.
+        hasFullMovie: playableSeries.has(String(t.seriesId._id)),
         createdAt: t.createdAt,
         badge: t.createdAt && new Date(t.createdAt).getTime() > Date.now() - 14 * 86400000 ? 'NEW' : '',
         eyebrow: (Array.isArray(t.seriesId?.cast) ? t.seriesId.cast[0]?.name : t.seriesId?.cast?.actors?.[0]?.name) || '',
@@ -102,22 +103,23 @@ export async function GET(request) {
     const preferredCodes = preferredLangs.length
       ? new Set(languageRows.filter(l => preferredLangs.includes(l.englishName)).map(l => l.code)) : null;
     for (const movie of movies) {
-      const variants = movie.publishedMovie ?? movie.localizations ?? [];
+      const variants = movieTrailerVariants(movie);
       const available = variants.filter(v => v.language &&
         !movie.inactiveMovieLanguages?.includes(v.language) &&
         (!preferredCodes || preferredCodes.has(v.language)) &&
-        (v.trailerUrl || (!movie.publishedMovie && v.language === movie.primaryLanguage && movie.trailerUrl)));
+        v.trailerUrl);
       const variant = available.find(v => v.language === movie.primaryLanguage) ?? available[0];
       if (!variant) continue;
+      const published = movie.publishedMovie?.find(row => row.language === variant.language);
       resolvedTrailers.push({
         _id: movie._id, language: variant.language, createdAt: movie.createdAt,
-        videoUrl: resolveUrl(variant.trailerUrl || movie.trailerUrl),
+        videoUrl: resolveUrl(variant.trailerUrl),
         // Availability is independent of subscription access. Never expose media keys.
-        hasFullMovie: movie.publishedMovie != null
-          ? (variant.files || []).some(file =>
+        hasFullMovie: Boolean(movie.isActive && !movie.isComingSoon && (movie.publishedMovie != null
+          ? (published?.files || []).some(file =>
               typeof file.bucket === 'string' && file.bucket.trim() &&
               typeof file.key === 'string' && file.key.trim())
-          : typeof movie.videoUrl === 'string' && movie.videoUrl.trim().length > 0,
+          : typeof movie.videoUrl === 'string' && movie.videoUrl.trim().length > 0)),
         series: { _id: movie._id, type: 'movie', title: variant.title || movie.title,
           poster: resolveUrl(variant.posterUrl || movie.posterUrl),
           banner: resolveUrl(movie.bannerUrl), thumbnail: resolveUrl(movie.thumbnailUrl),

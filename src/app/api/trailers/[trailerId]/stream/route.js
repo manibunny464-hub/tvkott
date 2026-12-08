@@ -30,7 +30,7 @@ export async function GET(request, { params }) {
       { videoKey: 1, seriesId: 1 }
     ).lean();
 
-    if (!trailer || !await Content.exists({ _id: trailer.seriesId, type: 'series', isActive: true, isDeleted: { $ne: true } })) {
+    if (!trailer || !await Content.exists({ _id: trailer.seriesId, type: 'series', isDeleted: { $ne: true } })) {
       return Response.json(
         { success: false, message: 'Trailer not found' },
         { status: 404 }
