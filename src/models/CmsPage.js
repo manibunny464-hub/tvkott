@@ -1,11 +1,12 @@
 import mongoose from 'mongoose';
+import { legalPages } from '@/lib/legal-pages';
 
 const CmsPageSchema = new mongoose.Schema({
   key: {
     type: String,
     required: true,
     unique: true,
-    enum: ['privacy', 'help', 'about'],
+    enum: [...Object.keys(legalPages), 'help', 'about'],
   },
   title: {
     type: String,

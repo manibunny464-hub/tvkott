@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Image from "next/image";
 
-export default function Footer() {
+export default function Footer({ sectionBase = "" } = {}) {
   const currentYear = new Date().getFullYear();
   const [newsletterEmail, setNewsletterEmail] = useState("");
   const [subscribed, setSubscribed] = useState(false);
@@ -65,7 +65,7 @@ export default function Footer() {
 
       <div className="container position-relative" style={{ zIndex: 2 }}>
         {/* Floating Brand Favicon at the Right Side above the card */}
-        <div className="position-relative d-flex justify-content-end mb-1 pe-4" data-aos="fade-left" data-aos-delay="100">
+        <div className="position-relative d-flex justify-content-end mb-1 pe-4" data-aos={sectionBase ? undefined : "fade-left"} data-aos-delay="100">
           <div
             className="floating-element"
             style={{
@@ -98,7 +98,7 @@ export default function Footer() {
         {/* Top Interactive VIP / Newsletter Banner Card */}
         <div
           className="p-4 p-lg-5 rounded-4 mb-5 position-relative overflow-hidden"
-          data-aos="fade-up"
+          data-aos={sectionBase ? undefined : "fade-up"}
           style={{
             background: "linear-gradient(135deg, rgba(22, 22, 34, 0.9) 0%, rgba(13, 13, 20, 0.95) 100%)",
             border: "1px solid rgba(255, 255, 255, 0.12)",
@@ -167,7 +167,7 @@ export default function Footer() {
         </div>
 
         {/* Main Footer Links & Info Grid */}
-        <div className="row g-4 mb-5 pt-2" data-aos="fade-up" data-aos-delay="100">
+        <div className="row g-4 mb-5 pt-2" data-aos={sectionBase ? undefined : "fade-up"} data-aos-delay="100">
           {/* Brand Info & Mission */}
           <div className="col-12 col-md-6 col-lg-4 text-center text-md-start">
             <div className="position-relative mb-3 mx-auto mx-md-0" style={{ width: "145px", height: "48px" }}>
@@ -230,13 +230,13 @@ export default function Footer() {
               Quick Links
             </h6>
             <ul className="list-unstyled d-flex flex-column gap-2 small">
-              <li><a href="#home" className="text-secondary text-decoration-none hover-white">Home</a></li>
-              <li><a href="#about" className="text-secondary text-decoration-none hover-white">About Us</a></li>
-              <li><a href="#stories" className="text-secondary text-decoration-none hover-white">Explore Stories</a></li>
-              <li><a href="#genres" className="text-secondary text-decoration-none hover-white">Genres Catalog</a></li>
-              <li><a href="#trending" className="text-secondary text-decoration-none hover-white">Trending Top 5</a></li>
-              <li><a href="#premium" className="text-secondary text-decoration-none hover-white">VIP Membership</a></li>
-              <li><a href="#faq" className="text-secondary text-decoration-none hover-white">Help & FAQs</a></li>
+              <li><a href={sectionBase + "#home"} className="text-secondary text-decoration-none hover-white">Home</a></li>
+              <li><a href={sectionBase + "#about"} className="text-secondary text-decoration-none hover-white">About Us</a></li>
+              <li><a href={sectionBase + "#stories"} className="text-secondary text-decoration-none hover-white">Explore Stories</a></li>
+              <li><a href={sectionBase + "#genres"} className="text-secondary text-decoration-none hover-white">Genres Catalog</a></li>
+              <li><a href={sectionBase + "#trending"} className="text-secondary text-decoration-none hover-white">Trending Top 5</a></li>
+              <li><a href={sectionBase + "#premium"} className="text-secondary text-decoration-none hover-white">VIP Membership</a></li>
+              <li><a href={sectionBase + "#faq"} className="text-secondary text-decoration-none hover-white">Help & FAQs</a></li>
             </ul>
           </div>
 
@@ -247,13 +247,13 @@ export default function Footer() {
               Top Genres
             </h6>
             <ul className="list-unstyled d-flex flex-column gap-2 small">
-              <li><a href="#genres" className="text-secondary text-decoration-none hover-white">Mystery & Suspense</a></li>
-              <li><a href="#genres" className="text-secondary text-decoration-none hover-white">Romance & Passion</a></li>
-              <li><a href="#genres" className="text-secondary text-decoration-none hover-white">Blockbuster Action</a></li>
-              <li><a href="#genres" className="text-secondary text-decoration-none hover-white">Heartfelt Drama</a></li>
-              <li><a href="#genres" className="text-secondary text-decoration-none hover-white">Psychological Thriller</a></li>
-              <li><a href="#genres" className="text-secondary text-decoration-none hover-white">Dark Fantasy</a></li>
-              <li><a href="#genres" className="text-secondary text-decoration-none hover-white">Pure Comedy</a></li>
+              <li><a href={sectionBase + "#genres"} className="text-secondary text-decoration-none hover-white">Mystery & Suspense</a></li>
+              <li><a href={sectionBase + "#genres"} className="text-secondary text-decoration-none hover-white">Romance & Passion</a></li>
+              <li><a href={sectionBase + "#genres"} className="text-secondary text-decoration-none hover-white">Blockbuster Action</a></li>
+              <li><a href={sectionBase + "#genres"} className="text-secondary text-decoration-none hover-white">Heartfelt Drama</a></li>
+              <li><a href={sectionBase + "#genres"} className="text-secondary text-decoration-none hover-white">Psychological Thriller</a></li>
+              <li><a href={sectionBase + "#genres"} className="text-secondary text-decoration-none hover-white">Dark Fantasy</a></li>
+              <li><a href={sectionBase + "#genres"} className="text-secondary text-decoration-none hover-white">Pure Comedy</a></li>
             </ul>
           </div>
 
@@ -285,7 +285,7 @@ export default function Footer() {
             {/* Download Badges */}
             <div className="mt-4 pt-1 d-flex flex-wrap justify-content-center justify-content-lg-start gap-2">
               <a
-                href="#download"
+                href={sectionBase + "#download"}
                 className="d-flex align-items-center gap-2 px-3 py-2 rounded-3 text-white text-decoration-none"
                 style={{
                   background: "#0c0c14",
@@ -304,7 +304,7 @@ export default function Footer() {
               </a>
 
               <a
-                href="#download"
+                href={sectionBase + "#download"}
                 className="d-flex align-items-center gap-2 px-3 py-2 rounded-3 text-white text-decoration-none"
                 style={{
                   background: "#0c0c14",
@@ -336,10 +336,11 @@ export default function Footer() {
           </div>
 
           <div className="d-flex flex-wrap justify-content-center gap-3 gap-md-4" style={{ fontSize: "0.82rem" }}>
-            <a href="#about" className="text-secondary text-decoration-none hover-white">Privacy Policy</a>
-            <a href="#about" className="text-secondary text-decoration-none hover-white">Terms of Service</a>
-            <a href="#about" className="text-secondary text-decoration-none hover-white">Content Guidelines</a>
-            <a href="#about" className="text-secondary text-decoration-none hover-white d-inline-flex align-items-center gap-1">
+            <a href="/privacy-policy" className="text-secondary text-decoration-none hover-white">Privacy Policy</a>
+            <a href="/terms-and-conditions" className="text-secondary text-decoration-none hover-white">Terms and Conditions</a>
+            <a href="/delete-account" className="text-secondary text-decoration-none hover-white">Delete Account</a>
+            <a href={sectionBase + "#about"} className="text-secondary text-decoration-none hover-white">Content Guidelines</a>
+            <a href={sectionBase + "#about"} className="text-secondary text-decoration-none hover-white d-inline-flex align-items-center gap-1">
               <i className="bi bi-shield-check text-success"></i> 256-Bit SSL Encrypted
             </a>
           </div>

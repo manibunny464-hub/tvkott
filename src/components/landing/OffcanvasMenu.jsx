@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 
-export default function OffcanvasMenu({ isOpen, onClose }) {
+export default function OffcanvasMenu({ isOpen, onClose, sectionBase = "" }) {
   if (!isOpen) return null;
 
   const menuItems = [
@@ -19,6 +19,7 @@ export default function OffcanvasMenu({ isOpen, onClose }) {
 
   const handleLinkClick = (href) => {
     onClose();
+    if (sectionBase) return;
     const element = document.querySelector(href);
     if (element) {
       element.scrollIntoView({ behavior: "smooth" });
@@ -94,7 +95,7 @@ export default function OffcanvasMenu({ isOpen, onClose }) {
             Unlimited short series & episodes ad-free.
           </p>
           <a
-            href="#premium"
+            href={sectionBase + "#premium"}
             onClick={() => handleLinkClick("#premium")}
             className="btn btn-tvk-primary btn-sm w-100 py-1"
             style={{ fontSize: "0.82rem" }}
@@ -109,9 +110,9 @@ export default function OffcanvasMenu({ isOpen, onClose }) {
             {menuItems.map((item) => (
               <li key={item.label}>
                 <a
-                  href={item.href}
+                  href={sectionBase + item.href}
                   onClick={(e) => {
-                    e.preventDefault();
+                    if (!sectionBase) e.preventDefault();
                     handleLinkClick(item.href);
                   }}
                   className="d-flex align-items-center gap-3 px-3 py-2 rounded-3 text-decoration-none text-light"
@@ -134,7 +135,7 @@ export default function OffcanvasMenu({ isOpen, onClose }) {
         {/* Offcanvas Footer Actions */}
         <div className="p-4 border-top border-secondary border-opacity-25 mt-auto">
           <a
-            href="#download"
+            href={sectionBase + "#download"}
             onClick={() => handleLinkClick("#download")}
             className="btn btn-tvk-primary w-100 mb-3"
             style={{ fontSize: "0.9rem" }}

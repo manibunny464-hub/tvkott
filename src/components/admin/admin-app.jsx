@@ -117,6 +117,8 @@ import TransactionsView from "./TransactionsView";
 import IssuesView from "./IssuesView";
 import SupportChatView from "./SupportChatView";
 import RichTextEditor from "./RichTextEditor";
+import AccountDeletionRequests from "./AccountDeletionRequests";
+import { legalPages } from "@/lib/legal-pages";
 import MovieAssetWorkspace, { useMovieUploadEntries } from "./movie-quality-uploads";
 import { videoContentType, videoFileAccept } from "@/lib/admin/video-format";
 import { retargetUploads, setUploadActivity, trackBackgroundUpload, uploadScope, useUploadField } from "./background-uploads";
@@ -6322,6 +6324,7 @@ export default function AdminApp({
             ) : null}
             {initialView === "cms" ? (
               <CmsView
+                admin={admin}
                 data={data}
                 loading={loading}
                 refresh={refresh}
@@ -7104,14 +7107,19 @@ function RolesView({ initialAdmin, notify }) {
   );
 }
 
-function CmsView({ data, loading, refresh, notify }) {
+function CmsView({ data, loading, refresh, notify, admin }) {
   const [activeTab, setActiveTab] = useState("privacy");
   const [submitting, setSubmitting] = useState(false);
 
-  const [privacyForm, setPrivacyForm] = useState({
-    title: "Privacy Policy",
-    content: "",
-  });
+  const [legalForms, setLegalForms] = useState({});
+  const legal = Object.hasOwn(legalPages, activeTab) ? legalPages[activeTab] : null;
+  const legalForm = legalForms[activeTab] || { title: legal?.title || "", content: "" };
+  const tabs = {
+    ...Object.fromEntries(Object.entries(legalPages).map(([key, page]) => [key, page.title])),
+    help: "Help & Support",
+    about: "About Us",
+    ...(admin.role === "super_admin" ? { requests: "Deletion Requests" } : {}),
+  };
   const [helpForm, setHelpForm] = useState({
     title: "Help & Support",
     content: "",
@@ -7126,16 +7134,13 @@ function CmsView({ data, loading, refresh, notify }) {
 
   useEffect(() => {
     if (data && typeof data === "object") {
-      const privacy = data.privacy || data.data?.privacy;
       const help = data.help || data.data?.help;
       const about = data.about || data.data?.about;
 
-      if (privacy) {
-        setPrivacyForm({
-          title: privacy.title || "Privacy Policy",
-          content: privacy.content || "",
-        });
-      }
+      setLegalForms(Object.fromEntries(Object.entries(legalPages).map(([key, page]) => {
+        const saved = data[key] || data.data?.[key];
+        return [key, { title: saved?.title || page.title, content: saved?.content || "" }];
+      })));
       if (help) {
         setHelpForm({
           title: help.title || "Help & Support",
@@ -7157,9 +7162,8 @@ function CmsView({ data, loading, refresh, notify }) {
   async function handleSave(key) {
     setSubmitting(true);
     let payload = { key };
-    if (key === "privacy") {
-      payload.title = privacyForm.title;
-      payload.content = privacyForm.content;
+    if (Object.hasOwn(legalPages, key)) {
+      payload = { ...payload, ...legalForm };
     } else if (key === "help") {
       payload.title = helpForm.title;
       payload.content = helpForm.content;
@@ -7202,7 +7206,7 @@ function CmsView({ data, loading, refresh, notify }) {
   return (
     <PageShell>
       <div className="mb-6 flex gap-2 border-b border-[var(--admin-border)] pb-px overflow-x-auto">
-        {["privacy", "help", "about"].map((tab) => (
+        {Object.entries(tabs).map(([tab, label]) => (
           <button
             key={tab}
             type="button"
@@ -7214,9 +7218,7 @@ function CmsView({ data, loading, refresh, notify }) {
                 : "border-transparent text-[var(--admin-muted)] hover:text-[var(--admin-foreground)]",
             )}
           >
-            {tab === "privacy" && "Privacy Policy"}
-            {tab === "help" && "Help & Support"}
-            {tab === "about" && "About Us"}
+            {label}
           </button>
         ))}
       </div>
@@ -7224,22 +7226,22 @@ function CmsView({ data, loading, refresh, notify }) {
       <Card>
         <CardHeader>
           <CardTitle className="capitalize">
-            {activeTab === "privacy" && "Privacy Policy"}
-            {activeTab === "help" && "Help & Support"}
-            {activeTab === "about" && "About Us"}
+            {tabs[activeTab]}
           </CardTitle>
         </CardHeader>
         <CardContent>
-          {activeTab === "privacy" && (
+          {activeTab === "requests" && admin.role === "super_admin" && <AccountDeletionRequests />}
+          {legal && (
             <div className="space-y-4">
+              <Link href={legal.path} target="_blank" className="text-sm underline">View public page</Link>
               <div>
                 <label className="text-xs font-bold uppercase tracking-wider text-[var(--admin-muted)]">
                   Page Title
                 </label>
                 <Input
-                  value={privacyForm.title}
+                  value={legalForm.title}
                   onChange={(e) =>
-                    setPrivacyForm({ ...privacyForm, title: e.target.value })
+                    setLegalForms({ ...legalForms, [activeTab]: { ...legalForm, title: e.target.value } })
                   }
                   required
                 />
@@ -7249,19 +7251,20 @@ function CmsView({ data, loading, refresh, notify }) {
                   Content
                 </label>
                 <RichTextEditor
-                  value={privacyForm.content}
+                  key={activeTab}
+                  value={legalForm.content}
                   onChange={(html) =>
-                    setPrivacyForm({ ...privacyForm, content: html })
+                    setLegalForms({ ...legalForms, [activeTab]: { ...legalForm, content: html } })
                   }
-                  placeholder="Write Privacy Policy..."
+                  placeholder={`Write ${legal.title}…`}
                 />
               </div>
               <div className="flex justify-end">
                 <Button
-                  onClick={() => handleSave("privacy")}
+                  onClick={() => handleSave(activeTab)}
                   disabled={submitting}
                 >
-                  {submitting ? "Saving..." : "Save Privacy Policy"}
+                  {submitting ? "Saving..." : "Save page"}
                 </Button>
               </div>
             </div>

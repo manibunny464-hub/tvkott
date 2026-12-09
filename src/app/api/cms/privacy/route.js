@@ -1,25 +1,17 @@
 import dbConnect from '@/lib/db';
 import CmsPage from '@/models/CmsPage';
+import sanitizeHtml from 'sanitize-html';
 
 export async function GET() {
   try {
     await dbConnect();
-    let page = await CmsPage.findOne({ key: 'privacy' }).lean();
-
-    if (!page) {
-      const defaultContent = "We value your privacy at TVK OTT. This policy outlines how we handle your personal data. We secure your credentials, payment details, and watch preferences. Your information is never sold, traded, or shared with third parties without your explicit permission. We employ high-standard encryption to protect your account activity.";
-      page = await CmsPage.create({
-        key: 'privacy',
-        title: 'Privacy Policy',
-        content: defaultContent
-      });
-    }
+    const page = await CmsPage.findOne({ key: 'privacy' }).lean();
 
     return Response.json({
       success: true,
-      title: page.title,
-      content: page.content,
-      updatedAt: page.updatedAt
+      title: page?.title || 'Privacy Policy',
+      content: sanitizeHtml(page?.content || ''),
+      updatedAt: page?.updatedAt || null
     });
   } catch (error) {
     console.error('[privacy-api] Error:', error);

@@ -4,9 +4,9 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 
-export default function Header({ onOpenMenu }) {
+export default function Header({ onOpenMenu, sectionBase = "" }) {
   const [scrolled, setScrolled] = useState(false);
-  const [activeNav, setActiveNav] = useState("home");
+  const [activeNav, setActiveNav] = useState(sectionBase ? "" : "home");
   const [selectedLang, setSelectedLang] = useState("EN");
   const [langDropdownOpen, setLangDropdownOpen] = useState(false);
 
@@ -39,7 +39,7 @@ export default function Header({ onOpenMenu }) {
 
   return (
     <header
-      className={`fixed-top transition-all duration-300 ${scrolled ? "glass-nav py-2" : "bg-transparent py-3"
+      className={`${sectionBase ? "sticky-top" : "fixed-top"} transition-all duration-300 ${scrolled || sectionBase ? "glass-nav py-2" : "bg-transparent py-3"
         }`}
       style={{
         zIndex: 1040,
@@ -51,7 +51,7 @@ export default function Header({ onOpenMenu }) {
         <div className="d-flex align-items-center justify-content-between">
           {/* Brand Logo with vertical divider */}
           <div className="d-flex align-items-center gap-3">
-            <Link href="#home" className="d-flex align-items-center text-decoration-none">
+            <Link href={sectionBase + "#home"} className="d-flex align-items-center text-decoration-none">
               <div className="position-relative" style={{ width: "130px", height: "44px" }}>
                 <Image
                   src="/tvk-admin-logo.webp"
@@ -77,7 +77,7 @@ export default function Header({ onOpenMenu }) {
           <nav className="d-none d-lg-flex align-items-center gap-3">
             {/* Home Pill */}
             <a
-              href="#home"
+              href={sectionBase + "#home"}
               onClick={() => setActiveNav("home")}
               className="text-decoration-none px-3 py-1 fw-medium"
               style={{
@@ -94,7 +94,7 @@ export default function Header({ onOpenMenu }) {
             </a>
 
             <a
-              href="#about"
+              href={sectionBase + "#about"}
               onClick={() => setActiveNav("about")}
               className="text-decoration-none px-2 py-1 fw-normal text-white-50 hover-white"
               style={{ fontSize: "0.9rem", color: activeNav === "about" ? "#ffffff" : "#c0c0c8" }}
@@ -103,7 +103,7 @@ export default function Header({ onOpenMenu }) {
             </a>
 
             <a
-              href="#stories"
+              href={sectionBase + "#stories"}
               onClick={() => setActiveNav("stories")}
               className="text-decoration-none px-2 py-1 fw-normal hover-white"
               style={{ fontSize: "0.9rem", color: activeNav === "stories" ? "#ffffff" : "#c0c0c8" }}
@@ -113,7 +113,7 @@ export default function Header({ onOpenMenu }) {
 
             {/* Genres with Chevron dropdown */}
             <a
-              href="#genres"
+              href={sectionBase + "#genres"}
               onClick={() => setActiveNav("genres")}
               className="text-decoration-none px-2 py-1 fw-normal hover-white d-inline-flex align-items-center gap-1"
               style={{ fontSize: "0.9rem", color: activeNav === "genres" ? "#ffffff" : "#c0c0c8" }}
@@ -123,7 +123,7 @@ export default function Header({ onOpenMenu }) {
 
             {/* Premium with Gold Crown Icon */}
             <a
-              href="#premium"
+              href={sectionBase + "#premium"}
               onClick={() => setActiveNav("premium")}
               className="text-decoration-none px-2 py-1 fw-normal hover-white d-inline-flex align-items-center gap-1 text-nowrap"
               style={{ fontSize: "0.9rem", color: activeNav === "premium" ? "#ffffff" : "#c0c0c8" }}
@@ -133,7 +133,7 @@ export default function Header({ onOpenMenu }) {
             </a>
 
             <a
-              href="#contact"
+              href={sectionBase + "#contact"}
               onClick={() => setActiveNav("contact")}
               className="text-decoration-none px-2 py-1 fw-normal hover-white"
               style={{ fontSize: "0.9rem", color: activeNav === "contact" ? "#ffffff" : "#c0c0c8" }}
@@ -146,7 +146,7 @@ export default function Header({ onOpenMenu }) {
           <div className="d-flex align-items-center gap-2 gap-md-3">
             {/* Download App Cyan-to-Pink Gradient Button */}
             <a
-              href="#download"
+              href={sectionBase + "#download"}
               className="text-nowrap d-none d-sm-inline-flex align-items-center gap-2 text-white text-decoration-none fw-semibold px-3 py-1"
               style={{
                 fontSize: "0.88rem",

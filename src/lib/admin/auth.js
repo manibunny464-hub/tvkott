@@ -20,8 +20,8 @@ function getClientKey(request) {
   );
 }
 
-export function assertAuthRateLimit(request) {
-  const key = getClientKey(request);
+export function assertAuthRateLimit(request, scope = 'login') {
+  const key = `${scope}:${getClientKey(request)}`;
   const now = Date.now();
   const current = loginAttempts.get(key) || { count: 0, resetAt: now + 60_000 };
 
@@ -32,7 +32,7 @@ export function assertAuthRateLimit(request) {
 
   if (current.count >= 8) {
     return NextResponse.json(
-      { success: false, message: 'Too many login attempts. Try again shortly.' },
+      { success: false, message: 'Too many attempts. Try again shortly.' },
       { status: 429 }
     );
   }
@@ -42,7 +42,7 @@ export function assertAuthRateLimit(request) {
 }
 
 export function resetAuthRateLimit(request) {
-  loginAttempts.delete(getClientKey(request));
+  loginAttempts.delete(`login:${getClientKey(request)}`);
 }
 
 export function getConfiguredAdmin() {
