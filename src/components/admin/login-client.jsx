@@ -21,6 +21,7 @@ export default function LoginClient() {
     if (requestInFlight.current || isPending) return;
     requestInFlight.current = true;
     setIsSubmitting(true);
+    setShowPassword(false);
     setError('');
 
     try {

@@ -5528,7 +5528,6 @@ function SettingsView({ settings, setSettings, notify, master = false }) {
 export default function AdminApp({
   initialAdmin,
   initialSettings,
-  initialDashboardData,
   initialView,
   bannerId,
   movieId,
@@ -5545,9 +5544,7 @@ export default function AdminApp({
   const [darkMode] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [data, setData] = useState(
-    initialView === "dashboard" ? initialDashboardData : null,
-  );
+  const [data, setData] = useState(null);
   const [loading, setLoading] = useState(loadsPageData);
   const [routeLoading, setRouteLoading] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
@@ -5727,19 +5724,6 @@ export default function AdminApp({
     let cancelled = false;
     const params = new URLSearchParams();
     let url = "/api/admin/dashboard";
-
-    if (
-      initialView === "dashboard" &&
-      initialDashboardData &&
-      reloadKey === 0
-    ) {
-      setData(initialDashboardData);
-      setLoading(false);
-      setRouteLoading(false);
-      return () => {
-        cancelled = true;
-      };
-    }
 
     if (!loadsPageData) {
       setLoading(false);

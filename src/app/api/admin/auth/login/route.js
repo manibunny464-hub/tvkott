@@ -1,4 +1,4 @@
-import { NextResponse } from 'next/server';
+import { after, NextResponse } from 'next/server';
 import dbConnect from '@/lib/db';
 import AdminUser from '@/models/AdminUser';
 import Role from '@/models/Role';
@@ -117,14 +117,14 @@ export async function POST(request) {
     resetAuthRateLimit(request);
     const token = createAdminToken(admin);
 
-    // Write audit log for login
-    await writeAuditLog({
+    // Keep the audit write in the request lifecycle without delaying the session response.
+    after(() => writeAuditLog({
       user: admin.email,
       role: admin.role,
       action: 'Login',
       module: 'auth',
       request,
-    });
+    }));
 
     const response = NextResponse.json({
       success: true,

@@ -1,7 +1,7 @@
 import { notFound } from 'next/navigation';
 import AdminApp from '@/components/admin/admin-app';
 import { hasPermission, requireAdminPage } from '@/lib/admin/auth';
-import { getDashboardData, getMasterSettings } from '@/lib/admin/data';
+import { getMasterSettings } from '@/lib/admin/data';
 
 export default async function AdminRoutePage({ view = 'dashboard', movieId = null, bannerId = null, seriesEditorId = null, studioSection = "details" }) {
   const admin = await requireAdminPage();
@@ -16,14 +16,12 @@ export default async function AdminRoutePage({ view = 'dashboard', movieId = nul
     if (!permission || !(await hasPermission(admin, permission)) ||
         (seriesEditorId && !(await hasPermission(admin, 'series.view')))) notFound();
   }
-  const settings = await getMasterSettings();
-  const dashboardData = view === 'dashboard' ? await getDashboardData().catch(() => null) : null;
+  const settings = ['settings', 'master-app-settings'].includes(view) ? await getMasterSettings() : null;
 
   return (
     <AdminApp
       initialAdmin={admin}
       initialSettings={settings}
-      initialDashboardData={dashboardData}
       initialView={view}
       movieId={movieId}
       bannerId={bannerId}
