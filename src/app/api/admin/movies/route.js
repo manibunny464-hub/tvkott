@@ -4,6 +4,7 @@ import { requireAdmin, writeAuditLog } from '@/lib/admin/auth';
 import { paginationMeta, parsePagination, readBody } from '@/lib/admin/api';
 import { buildContentFilters, buildContentPayload } from '@/lib/admin/content-payload';
 import { syncContentFlags } from '@/lib/admin/content-flags';
+import { movieReleaseYearError } from '@/lib/movie-details-validation';
 import dbConnect from '@/lib/db';
 import Content from '@/models/Content';
 import { lookupRecommendationTitles, validateRecommendations } from '@/lib/more-like-this';
@@ -49,6 +50,8 @@ export async function POST(request) {
   if (error) return error;
 
   const { data, formData } = await readBody(request);
+  const yearError = movieReleaseYearError(data.releaseYear);
+  if (yearError) return Response.json({ success: false, message: yearError }, { status: 400 });
   await dbConnect();
 
   const recommendations = await validateRecommendations(data.movieIds, 'movie', undefined);

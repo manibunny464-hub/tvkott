@@ -542,8 +542,22 @@ function MovieSubtitleLibrary({ movieId, title, language, languages, tracks, onC
   const input = useRef(null);
   const nameFor = (code) => languages.find((option) => option.code === code)?.englishName || code;
 
+  function chooseFile(event) {
+    const next = event.target.files[0];
+    setStatus("");
+    setError("");
+    if (next && (!/\.(vtt|srt)$/i.test(next.name) || !next.size || next.size > 524288)) {
+      setFile(null);
+      event.target.value = "";
+      setError("Choose a non-empty SRT or VTT file up to 512 KB.");
+      return;
+    }
+    setFile(next ?? null);
+  }
+
   async function change(action, track) {
     if (uploadScope(scope).getSnapshot().busy) return;
+    if (action === "subtitle-save" && (!file || !subtitleLanguage)) return;
     setBusy(true);
     setError("");
     setStatus("");
@@ -554,7 +568,6 @@ function MovieSubtitleLibrary({ movieId, title, language, languages, tracks, onC
     });
     await trackBackgroundUpload(async () => {
       try {
-        if (action === "subtitle-save" && file.size > 524288) throw new Error("Subtitle files must be 512 KB or smaller.");
         const data = action === "subtitle-save" ? {
           language, subtitleLanguage, name: file.name, text: await file.text(),
         } : { language, subtitleLanguage: track.subtitleLanguage };
@@ -598,7 +611,7 @@ function MovieSubtitleLibrary({ movieId, title, language, languages, tracks, onC
         </label>
         <label className="min-w-44 flex-1 text-sm">Subtitle file (.vtt or .srt)
           <Input ref={input} type="file" accept=".vtt,.srt" disabled={disabled || busy}
-            onChange={(event) => setFile(event.target.files[0] ?? null)} />
+            onChange={chooseFile} />
         </label>
         <Button type="button" disabled={!file || !subtitleLanguage || disabled || busy}
           onClick={() => change("subtitle-save")}>{busy ? "Saving…" : tracks.some((track) => track.subtitleLanguage === subtitleLanguage) ? "Replace track" : "Save track"}</Button>

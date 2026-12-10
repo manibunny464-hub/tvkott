@@ -120,6 +120,7 @@ import RichTextEditor from "./RichTextEditor";
 import AccountDeletionRequests from "./AccountDeletionRequests";
 import { legalPages } from "@/lib/legal-pages";
 import MovieAssetWorkspace, { useMovieUploadEntries } from "./movie-quality-uploads";
+import { movieReleaseYearError } from "@/lib/movie-details-validation";
 import { videoContentType, videoFileAccept } from "@/lib/admin/video-format";
 import { retargetUploads, setUploadActivity, trackBackgroundUpload, uploadScope, useUploadField } from "./background-uploads";
 import { episodeUploadLink } from "./upload-activity";
@@ -6092,7 +6093,7 @@ export default function AdminApp({
                     action={<Button asChild><Link href="/admin/movies">Back to Movies</Link></Button>} />
                 </PageShell>
               ) : (
-                <MovieEditor key={movieId || "new"} editing={movieId ? data?.movie : null} media={data?.media} subtitles={data?.subtitles} onSaved={refresh} notify={notify} canEdit={canUploadVideo(admin)} />
+                <MovieEditor key={movieId || "new"} adminId={admin.id || admin.email} editing={movieId ? data?.movie : null} media={data?.media} subtitles={data?.subtitles} onSaved={refresh} notify={notify} canEdit={canUploadVideo(admin)} />
               )
             )}
             {initialView === "movies" ? (
@@ -7486,8 +7487,8 @@ function appendTitleLanguages(formData, draft, title, description) {
   formData.set("selectedPrimaryLanguage", draft.primary);
   formData.set("selectedLanguageCodes", JSON.stringify(draft.codes));
   formData.set("localizations", JSON.stringify([{ language: row.language, title, description }]));
-  if (row.posterFile) formData.set("localePoster0", row.posterFile);
-  if (row.bannerFile) formData.set("localeBanner0", row.bannerFile);
+  if (row.posterFile instanceof File) formData.set("localePoster0", row.posterFile);
+  if (row.bannerFile instanceof File) formData.set("localeBanner0", row.bannerFile);
 }
 
 function TitleLanguagePicker({ languages, codes, primary, onChange, onPrimary, disabled, lockedValues }) {
@@ -7522,12 +7523,29 @@ function PrimaryLanguageTag({ code }) {
   </span>;
 }
 
-function SavedTitleLanguages({ editing, resource, languages, disabled, onSaved }) {
+function rememberArtworkName(_key, value) {
+  return value instanceof File ? { reselectName: value.name } : value;
+}
+
+function SelectedArtworkNotice({ row }) {
+  const names = [row?.posterFile?.reselectName, row?.bannerFile?.reselectName].filter(Boolean);
+  return names.length ? <p role="status" className="text-sm text-[var(--admin-muted)]">
+    Choose these artwork files again if you still want to include them: {names.join(", ")}.
+  </p> : null;
+}
+
+function SavedTitleLanguages({ editing, resource, languages, disabled, onSaved, draftScope }) {
   const [savedRows, setSavedRows] = useState(null);
   const [saveVersion, setSaveVersion] = useState(0);
-  const [selection, setSelection] = useState("");
-  const [drafts, setDrafts] = useState({});
-  const [settings, setSettings] = useState(null);
+  const [localSelection, setLocalSelection] = useState("");
+  const [localDrafts, setLocalDrafts] = useState({});
+  const [localSettings, setLocalSettings] = useState(null);
+  const [movieDrafts, setMovieDrafts] = useUploadField(draftScope, "language-drafts", {}, Boolean(draftScope), rememberArtworkName);
+  const [movieSettings, setMovieSettings] = useUploadField(draftScope, "language-settings", null, Boolean(draftScope));
+  const [movieSelection, setMovieSelection] = useUploadField(draftScope, "language-selection", "", Boolean(draftScope));
+  const [drafts, setDrafts] = draftScope ? [movieDrafts, setMovieDrafts] : [localDrafts, setLocalDrafts];
+  const [settings, setSettings] = draftScope ? [movieSettings, setMovieSettings] : [localSettings, setLocalSettings];
+  const [selection, setSelection] = draftScope ? [movieSelection, setMovieSelection] : [localSelection, setLocalSelection];
   const [savedSettings, setSavedSettings] = useState(null);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState(null);
@@ -7565,8 +7583,8 @@ function SavedTitleLanguages({ editing, resource, languages, disabled, onSaved }
         selectedLanguageCodes: JSON.stringify(codes), selectedPrimaryLanguage: primary,
         removePoster: Boolean(row.removePoster), removeBanner: Boolean(row.removeBanner),
       })) form.set(key, String(value));
-      if (row.posterFile) form.set("localePoster0", row.posterFile);
-      if (row.bannerFile) form.set("localeBanner0", row.bannerFile);
+      if (row.posterFile instanceof File) form.set("localePoster0", row.posterFile);
+      if (row.bannerFile instanceof File) form.set("localeBanner0", row.bannerFile);
       const url = `/api/admin/${resource}/${editing._id}`;
       const response = await fetch(url, { method: "PUT", body: form });
       const result = await readJsonResponse(response);
@@ -7613,12 +7631,13 @@ function SavedTitleLanguages({ editing, resource, languages, disabled, onSaved }
           onChange={(event) => update({ description: event.target.value })} /></label>
         <div className="grid gap-4 sm:grid-cols-2">
           <ImageUploadField label="Poster Image" hintKey="poster" compact currentUrl={row.removePoster ? "" : row.posterUrl}
-            file={row.posterFile} onFileChange={(posterFile) => update({ posterFile, removePoster: false })}
+            file={row.posterFile?.reselectName ? null : row.posterFile} onFileChange={(posterFile) => update({ posterFile, removePoster: false })}
             onClear={() => update({ posterFile: null, removePoster: true })} disabled={disabled || saving} />
           <ImageUploadField label="Banner Image" hintKey="banner" compact currentUrl={row.removeBanner ? "" : row.bannerUrl}
-            file={row.bannerFile} onFileChange={(bannerFile) => update({ bannerFile, removeBanner: false })}
+            file={row.bannerFile?.reselectName ? null : row.bannerFile} onFileChange={(bannerFile) => update({ bannerFile, removeBanner: false })}
             onClear={() => update({ bannerFile: null, removeBanner: true })} disabled={disabled || saving} />
         </div>
+        <SelectedArtworkNotice row={row} />
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--admin-border)] pt-4">
           <p className="text-sm text-[var(--admin-muted)]">This saves only {name(row.language)} details.</p>
           <Button type="button" disabled={disabled || saving || !row.title?.trim() || (Boolean(active) && !Object.keys(changes).length &&
@@ -7669,11 +7688,12 @@ function TitleLanguageEditor({ languages, value, onChange, title, description, o
           <Textarea value={description} disabled={disabled} onChange={(event) => onPrimaryChange(title, event.target.value)} />
         </label>
         <div className="grid gap-4 sm:grid-cols-2">
-          <ImageUploadField label="Poster Image" hintKey="poster" compact file={row.posterFile}
+          <ImageUploadField label="Poster Image" hintKey="poster" compact file={row.posterFile?.reselectName ? null : row.posterFile}
             onFileChange={(posterFile) => update({ posterFile })} disabled={disabled} />
-          <ImageUploadField label="Banner Image" hintKey="banner" compact file={row.bannerFile}
+          <ImageUploadField label="Banner Image" hintKey="banner" compact file={row.bannerFile?.reselectName ? null : row.bannerFile}
             onFileChange={(bannerFile) => update({ bannerFile })} disabled={disabled} />
         </div>
+        <SelectedArtworkNotice row={row} />
         <Button type="submit" disabled={disabled || !title.trim()}>
           {submitting ? "Saving…" : `Save ${name(code)}`}
         </Button>
@@ -7682,8 +7702,9 @@ function TitleLanguageEditor({ languages, value, onChange, title, description, o
   );
 }
 
-function MovieEditor({ editing, media, subtitles, onSaved, notify, canEdit }) {
+function MovieEditor({ adminId, editing, media, subtitles, onSaved, notify, canEdit }) {
   const router = useRouter();
+  const draftScope = JSON.stringify(["movie-details", adminId, editing?._id || "new"]);
   const uploadQuery = useSearchParams();
   const linkedStep = uploadQuery.get("step");
   const mediaLink = uploadQuery.toString();
@@ -7698,7 +7719,7 @@ function MovieEditor({ editing, media, subtitles, onSaved, notify, canEdit }) {
   const [savedMovieLanguages, setSavedMovieLanguages] = useState(null);
   const [savedAvailability, setSavedAvailability] = useState(null);
   const studioMovie = { ...editing, ...savedMovieLanguages, ...savedAvailability };
-  const [section, setSection] = useState(() => editing && typeof window !== "undefined" && new URLSearchParams(window.location.search).get("step") === "media" ? "video-assets" : "details");
+  const [section, setSection] = useUploadField(draftScope, "section", "details", true);
   useEffect(() => {
     if (linkedStep === "media" || linkedStep === "subtitles") setSection(linkedStep === "media" ? "video-assets" : "subtitles");
   }, [linkedStep, mediaLink]);
@@ -7708,27 +7729,36 @@ function MovieEditor({ editing, media, subtitles, onSaved, notify, canEdit }) {
   }
   const [genreOptions, setGenreOptions] = useState([]);
   const [languageOptions, setLanguageOptions] = useState([]);
-  const [localeDraft, setLocaleDraft] = useState(null);
+  const [localeDraft, setLocaleDraft] = useUploadField(draftScope, "localization", null, true, rememberArtworkName);
   useEffect(() => {
     apiFetch("/api/genres").then((data) => setGenreOptions(data.genres)).catch((error) => notify(error.message, "error"));
     apiFetch("/api/languages").then((data) => setLanguageOptions(data.languages)).catch((error) => notify(error.message, "error"));
   }, []);
-  const [movieIds, setRecommendationIds] = useState([]);
-  const [form, setForm] = useState({
-    title: "",
-    description: "",
-    releaseYear: new Date().getFullYear(),
-    genres: "",
-    language: "",
-    pricing: "free",
-    isDownloadable: false,
-    isTrending: false,
-    isActive: false,
-  });
-  const [posterFile, setPosterFile] = useState(null);
-  const [bannerFile, setBannerFile] = useState(null);
+  const [recommendations, setRecommendationIds] = useUploadField(draftScope, "recommendations", null, true);
+  const movieIds = recommendations ?? editing?.movieIds ?? [];
+  const defaults = {
+    title: editing?.localizations?.find((row) => row.language === editing.primaryLanguage)?.title ?? editing?.title ?? "",
+    description: editing?.localizations?.find((row) => row.language === editing.primaryLanguage)?.description ?? editing?.description ?? "",
+    releaseYear: editing?.releaseYear ?? new Date().getFullYear(),
+    genres: Array.isArray(editing?.genres) ? editing.genres.join(", ") : "",
+    language: Array.isArray(editing?.language) ? editing.language.join(", ") : "",
+    pricing: editing?.pricing || "free",
+    isDownloadable: Boolean(editing?.isDownloadable),
+    isTrending: Boolean(editing?.isTrending),
+    isActive: Boolean(editing && editing.isActive !== false),
+  };
+  const [formDraft, setFormDraft] = useUploadField(draftScope, "form", null, true);
+  const form = { ...defaults, ...formDraft };
+  function setForm(next) {
+    setFormDraft(typeof next === "function" ? (previous) => next({ ...defaults, ...previous }) : next);
+  }
+  const [posterFile, setPosterFile] = useUploadField(draftScope, "poster", null, true, rememberArtworkName);
+  const [bannerFile, setBannerFile] = useUploadField(draftScope, "banner", null, true, rememberArtworkName);
   const duration = movieMedia.find((row) => row.asset?.duration)?.asset.duration ?? editing?.duration;
-  const [credits, setCredits] = useState(null);
+  const [credits, setCredits] = useUploadField(draftScope, "credits", null, true);
+  const [yearTouched, setYearTouched] = useState(false);
+  const saveInFlight = useRef(false);
+  const yearError = movieReleaseYearError(form.releaseYear);
   const [creditTypes, setCreditTypes] = useState([]);
   const [creditTypesError, setCreditTypesError] = useState("");
   useEffect(() => {
@@ -7755,45 +7785,18 @@ function MovieEditor({ editing, media, subtitles, onSaved, notify, canEdit }) {
   ];
   const [submitting, setSubmitting] = useState(false);
 
-  useEffect(() => {
-    if (editing) {
-      setForm({
-        title: editing.localizations?.find((row) => row.language === editing.primaryLanguage)?.title ?? editing.title ?? "",
-        description: editing.localizations?.find((row) => row.language === editing.primaryLanguage)?.description ?? editing.description ?? "",
-        releaseYear: editing.releaseYear || new Date().getFullYear(),
-        genres: Array.isArray(editing.genres) ? editing.genres.join(", ") : "",
-        language: Array.isArray(editing.language)
-          ? editing.language.join(", ")
-          : "",
-        pricing: editing.pricing || "free",
-        isDownloadable: Boolean(editing.isDownloadable),
-        isTrending: editing.isTrending || false,
-        isActive: editing.isActive !== false,
-      });
-    } else {
-      setForm({
-        title: "",
-        description: "",
-        releaseYear: new Date().getFullYear(),
-        genres: "",
-        language: "",
-        pricing: "free",
-    isDownloadable: false,
-        isTrending: false,
-        isActive: false,
-      });
-    }
-    setRecommendationIds(editing?.movieIds ?? []);
-    setPosterFile(null);
-    setBannerFile(null);
-  }, [editing]);
-
   async function handleSubmit(e) {
     e.preventDefault();
-    if (!canEdit || section !== "details") return;
+    if (!canEdit || section !== "details" || submitting || saveInFlight.current) return;
     setSaveError("");
+    setYearTouched(true);
+    if (yearError) {
+      document.getElementById("movie-release-year")?.focus();
+      return;
+    }
     if (!editing && !localeDraft?.row) return setSaveError("Select at least one language.");
     if (!editing && !form.title.trim()) return setSaveError("Enter a title for the selected language.");
+    saveInFlight.current = true;
     setSubmitting(true);
 
     try {
@@ -7810,8 +7813,8 @@ function MovieEditor({ editing, media, subtitles, onSaved, notify, canEdit }) {
           fd.append(key, val);
         }
       });
-      if (posterFile) fd.append("posterImage", posterFile);
-      if (bannerFile) fd.append("bannerImage", bannerFile);
+      if (posterFile instanceof File) fd.append("posterImage", posterFile);
+      if (bannerFile instanceof File) fd.append("bannerImage", bannerFile);
       const url = editing
         ? `/api/admin/movies/${editing._id || editing.id}`
         : "/api/admin/movies";
@@ -7825,17 +7828,24 @@ function MovieEditor({ editing, media, subtitles, onSaved, notify, canEdit }) {
       for (const key of apiCache.keys()) {
         if (key.startsWith("/api/admin/movies")) apiCache.delete(key);
       }
+      setFormDraft(null);
+      setRecommendationIds(null);
+      setCredits(null);
+      setLocaleDraft(null);
+      setPosterFile(null);
+      setBannerFile(null);
       notify(editing ? "Movie updated" : "Draft saved");
       if (!editing && payload.movie?._id) {
         router.replace(`/admin/movies/${payload.movie._id}/edit`);
+        return;
       } else {
         onSaved();
       }
     } catch (err) {
       setSaveError(err.message);
-    } finally {
-      setSubmitting(false);
     }
+    saveInFlight.current = false;
+    setSubmitting(false);
   }
 
   async function updatePublication(action, language, active) {
@@ -7882,7 +7892,7 @@ function MovieEditor({ editing, media, subtitles, onSaved, notify, canEdit }) {
         {!editing && <p className="mb-4 text-sm text-[var(--admin-muted)]">Save a language to unlock Video Assets and Subtitles.</p>}
         {saveError && <p role="alert" className="tvk-validation text-sm">{saveError}</p>}
         {editing && section === "details" && (
-        <div className="mb-5"><SavedTitleLanguages editing={editing} resource="movies" languages={languageOptions}
+        <div className="mb-5"><SavedTitleLanguages editing={editing} resource="movies" draftScope={draftScope} languages={languageOptions}
               disabled={submitting || !canEdit} onSaved={(localizations, primaryLanguage, selectedLanguageCodes) => setSavedMovieLanguages({ localizations, primaryLanguage, selectedLanguageCodes })} /></div>
       )}
         <form id="movies-shared-details" onSubmit={handleSubmit} className="space-y-5">
@@ -7904,16 +7914,21 @@ function MovieEditor({ editing, media, subtitles, onSaved, notify, canEdit }) {
             </div>
             <div className="grid gap-4 sm:grid-cols-2">
               <div>
-                <label className="text-xs font-bold uppercase tracking-wider text-[var(--admin-muted)]">
+                <label htmlFor="movie-release-year" className="text-xs font-bold uppercase tracking-wider text-[var(--admin-muted)]">
                   Release Year
                 </label>
                 <Input
-                  type="number"
+                  id="movie-release-year"
+                  inputMode="numeric"
+                  aria-invalid={yearTouched && Boolean(yearError)}
+                  aria-describedby={yearTouched && yearError ? "movie-release-year-error" : undefined}
+                  onBlur={() => setYearTouched(true)}
                   value={form.releaseYear}
                   onChange={(e) =>
                     setForm({ ...form, releaseYear: e.target.value })
                   }
                 />
+                {yearTouched && yearError && <p id="movie-release-year-error" role="alert" className="mt-1 text-sm text-red-700">{yearError}</p>}
               </div>
             </div>
             <div className="grid items-start gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -7925,14 +7940,15 @@ function MovieEditor({ editing, media, subtitles, onSaved, notify, canEdit }) {
                   className="cursor-default bg-[var(--admin-soft)] text-[var(--admin-muted)]"
                 />
               </div>
-              <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.isDownloadable} onChange={(e) => setForm({ ...form, isDownloadable: e.target.checked })} />Allow offline downloads</label>
+              <label className="flex min-h-10 items-center gap-2 text-sm xl:self-end"><input type="checkbox" checked={form.isDownloadable} onChange={(e) => setForm({ ...form, isDownloadable: e.target.checked })} />Allow offline downloads</label>
               <MultiSelectField label="Genres" placeholder="Select genres" options={genreOptions} selected={form.genres}
                 onChange={(values) => setForm({ ...form, genres: values.join(", ") })} disabled={submitting} />
               <div>
-                <label className="text-xs font-bold uppercase tracking-wider text-[var(--admin-muted)]">
+                <label htmlFor="movie-pricing" className="text-xs font-bold uppercase tracking-wider text-[var(--admin-muted)]">
                   Pricing
                 </label>
                 <Select
+                  id="movie-pricing"
                   value={form.pricing}
                   onChange={(e) =>
                     setForm({ ...form, pricing: e.target.value })
@@ -7943,6 +7959,7 @@ function MovieEditor({ editing, media, subtitles, onSaved, notify, canEdit }) {
                 </Select>
               </div>
             </div>
+            <SelectedArtworkNotice row={{ posterFile, bannerFile }} />
             {editing && !localeDraft?.row && !editing.localizations?.length && (
             <div className="grid gap-4 sm:grid-cols-2">
               <ImageUploadField
@@ -7950,7 +7967,7 @@ function MovieEditor({ editing, media, subtitles, onSaved, notify, canEdit }) {
                 hintKey="poster"
                 compact
                 currentUrl={editing?.posterUrl}
-                file={posterFile}
+                file={posterFile?.reselectName ? null : posterFile}
                 onFileChange={setPosterFile}
                 aspectRatio="2/3"
                 disabled={submitting}
@@ -7960,7 +7977,7 @@ function MovieEditor({ editing, media, subtitles, onSaved, notify, canEdit }) {
                 hintKey="banner"
                 compact
                 currentUrl={editing?.bannerUrl}
-                file={bannerFile}
+                file={bannerFile?.reselectName ? null : bannerFile}
                 onFileChange={setBannerFile}
                 aspectRatio="16/9"
                 disabled={submitting}

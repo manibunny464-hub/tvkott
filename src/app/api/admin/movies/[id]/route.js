@@ -8,6 +8,7 @@ import { readBody } from '@/lib/admin/api';
 import { deleteAdminMedia, deleteMovieMediaSlots, softDeleteMediaRecords } from '@/lib/admin/admin-media-deletion';
 import { buildContentPayload } from '@/lib/admin/content-payload';
 import { syncContentFlags } from '@/lib/admin/content-flags';
+import { movieReleaseYearError } from '@/lib/movie-details-validation';
 import dbConnect from '@/lib/db';
 import Content from '@/models/Content';
 import { validateRecommendations } from '@/lib/more-like-this';
@@ -130,6 +131,8 @@ export async function PUT(request, { params }) {
       return Response.json({ success: false, message: "Movie media request could not be completed. Try again." }, { status: 502 });
     }
   }
+  const yearError = movieReleaseYearError(data.releaseYear);
+  if (yearError) return Response.json({ success: false, message: yearError }, { status: 400 });
   const recommendations = await validateRecommendations(data.movieIds, 'movie', id);
   if (recommendations.error) {
     return Response.json({ success: false, message: recommendations.error }, { status: 400 });

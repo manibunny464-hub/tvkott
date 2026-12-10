@@ -35,7 +35,7 @@ export function uploadScope(key) {
   return scopedStores.get(key);
 }
 
-export function useUploadField(scope, field, initialValue, persist = false) {
+export function useUploadField(scope, field, initialValue, persist = false, replacer) {
   const store = uploadScope(scope);
   const snapshot = useUploadStore(store);
   const key = `tvk-admin-upload-draft:${scope}:${field}`;
@@ -51,7 +51,7 @@ export function useUploadField(scope, field, initialValue, persist = false) {
     (next) => store.set((current) => {
       const value = typeof next === "function" ? next(Object.hasOwn(current, field) ? current[field] : initialValue) : next;
       if (persist) {
-        try { sessionStorage.setItem(key, JSON.stringify(value)); }
+        try { sessionStorage.setItem(key, JSON.stringify(value, replacer)); }
         catch { /* The draft remains available in memory. */ }
       }
       return { ...current, [field]: value };
