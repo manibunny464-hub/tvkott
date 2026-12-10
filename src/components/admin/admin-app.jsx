@@ -1244,7 +1244,7 @@ function MultiSelectField({
 
   return (
     <div className="space-y-1.5 relative">
-      <label className="text-xs font-bold uppercase tracking-wider text-[var(--admin-muted)]">
+      <label className="block text-xs font-bold uppercase tracking-wider text-[var(--admin-muted)]">
         {label}
       </label>
       <div className="relative">
@@ -7497,9 +7497,9 @@ function TitleLanguagePicker({ languages, codes, primary, onChange, onPrimary, d
   return <div className="grid gap-4 sm:grid-cols-2">
     <MultiSelectField label="Languages" placeholder="Select languages" options={options}
       selected={codes} valueKey="code" onChange={onChange} disabled={disabled} lockedValues={lockedValues} />
-    <label className="space-y-1.5 text-xs font-bold uppercase tracking-wider text-[var(--admin-muted)]">
-      Primary language
-      <Select value={primary} disabled={disabled || !codes.length} onChange={(event) => onPrimary(event.target.value)}>
+    <label className="grid content-start gap-1.5">
+      <span className="text-xs font-bold uppercase tracking-wider text-[var(--admin-muted)]">Primary language</span>
+      <Select className="h-10 font-normal" value={primary} disabled={disabled || !codes.length} onChange={(event) => onPrimary(event.target.value)}>
         {!codes.length && <option value="">Select languages first</option>}
         {codes.map((code) => <option key={code} value={code}>{options.find((option) => option.code === code)?.englishName || code}</option>)}
       </Select>
@@ -7912,8 +7912,8 @@ function MovieEditor({ adminId, editing, media, subtitles, onSaved, notify, canE
                 {submitting ? "Saving…" : "Save Details"}
               </Button>}
             </div>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div>
+            <div className="grid items-start gap-x-6 gap-y-4 sm:grid-cols-2">
+              <div className="space-y-1.5">
                 <label htmlFor="movie-release-year" className="text-xs font-bold uppercase tracking-wider text-[var(--admin-muted)]">
                   Release Year
                 </label>
@@ -7930,9 +7930,7 @@ function MovieEditor({ adminId, editing, media, subtitles, onSaved, notify, canE
                 />
                 {yearTouched && yearError && <p id="movie-release-year-error" role="alert" className="mt-1 text-sm text-red-700">{yearError}</p>}
               </div>
-            </div>
-            <div className="grid items-start gap-4 sm:grid-cols-2 xl:grid-cols-4">
-              <div>
+              <div className="space-y-1.5">
                 <label htmlFor="movie-duration" className="text-xs font-bold uppercase tracking-wider text-[var(--admin-muted)]">Duration</label>
                 <Input id="movie-duration" readOnly tabIndex={0}
                   value={duration ? formatDurationLabel(duration) : ""}
@@ -7940,10 +7938,9 @@ function MovieEditor({ adminId, editing, media, subtitles, onSaved, notify, canE
                   className="cursor-default bg-[var(--admin-soft)] text-[var(--admin-muted)]"
                 />
               </div>
-              <label className="flex min-h-10 items-center gap-2 text-sm xl:self-end"><input type="checkbox" checked={form.isDownloadable} onChange={(e) => setForm({ ...form, isDownloadable: e.target.checked })} />Allow offline downloads</label>
               <MultiSelectField label="Genres" placeholder="Select genres" options={genreOptions} selected={form.genres}
                 onChange={(values) => setForm({ ...form, genres: values.join(", ") })} disabled={submitting} />
-              <div>
+              <div className="space-y-1.5">
                 <label htmlFor="movie-pricing" className="text-xs font-bold uppercase tracking-wider text-[var(--admin-muted)]">
                   Pricing
                 </label>
@@ -7984,7 +7981,8 @@ function MovieEditor({ adminId, editing, media, subtitles, onSaved, notify, canE
               />
             </div>
             )}
-            <div>
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-3 border-t border-[var(--admin-border)] pt-4">
+              <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.isDownloadable} onChange={(e) => setForm({ ...form, isDownloadable: e.target.checked })} />Allow offline downloads</label>
               <label className="flex items-center gap-2 text-sm font-semibold">
                 <input
                   type="checkbox"
@@ -8977,13 +8975,14 @@ function SeriesView({
               </div>
               {canEdit && editing && <Button type="submit" variant="primary" disabled={submitting}>{submitting ? "Saving…" : "Save Details"}</Button>}
             </div>
-            <div className="grid gap-6 sm:grid-cols-2">
+            <div className="grid items-start gap-x-6 gap-y-4 sm:grid-cols-2">
               <div className="space-y-1.5">
-                <label className="text-xs font-bold uppercase tracking-wider text-[var(--admin-muted)]">
+                <label htmlFor="series-theme-color" className="text-xs font-bold uppercase tracking-wider text-[var(--admin-muted)]">
                   Theme Color
                 </label>
                 <div className="flex gap-2">
                   <Input
+                    aria-label="Choose theme color"
                     type="color"
                     value={(() => {
                       const val = form.color || "0xFF1A1A2E";
@@ -9002,6 +9001,7 @@ function SeriesView({
                     className="w-12 h-10 p-1 cursor-pointer"
                   />
                   <Input
+                    id="series-theme-color"
                     type="text"
                     value={form.color || ""}
                     onChange={(e) =>
@@ -9012,13 +9012,12 @@ function SeriesView({
                   />
                 </div>
               </div>
-            </div>
-            <div className="grid gap-6 sm:grid-cols-2">
               <div className="space-y-1.5">
-                <label className="text-xs font-bold uppercase tracking-wider text-[var(--admin-muted)]">
+                <label htmlFor="series-release-year" className="text-xs font-bold uppercase tracking-wider text-[var(--admin-muted)]">
                   Release Year
                 </label>
                 <Input
+                  id="series-release-year"
                   type="number"
                   value={form.releaseYear}
                   onChange={(e) =>
@@ -9027,10 +9026,11 @@ function SeriesView({
                 />
               </div>
               <div className="space-y-1.5">
-                <label className="text-xs font-bold uppercase tracking-wider text-[var(--admin-muted)]">
+                <label htmlFor="series-age-rating" className="text-xs font-bold uppercase tracking-wider text-[var(--admin-muted)]">
                   Age Rating
                 </label>
                 <Select
+                  id="series-age-rating"
                   value={form.ageRating}
                   onChange={(e) =>
                     setForm({ ...form, ageRating: e.target.value })
@@ -9044,33 +9044,38 @@ function SeriesView({
                   <option value="A 18+">A 18+</option>
                 </Select>
               </div>
+              <MultiSelectField
+                label="Categories / Genres"
+                placeholder="Select genres..."
+                options={genresList}
+                selected={form.genres}
+                onChange={(val) => setForm({ ...form, genres: val.join(", ") })}
+                disabled={submitting}
+              />
             </div>
 
             {/* Cast & Crew Management */}
-            <div className="rounded-[var(--radius-sm)] border border-[var(--admin-border)] bg-[var(--admin-surface)] p-5 space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-[var(--admin-border)] pb-3">
+            <div className="space-y-3 border-t border-[var(--admin-border)] pt-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-[var(--admin-foreground)]">
+                  <h3 className="font-semibold">
                     Cast &amp; Crew
-                  </h4>
-                  <p className="text-[10px] text-[var(--admin-muted)] mt-0.5">
-                    Search and select artists from the database.
-                  </p>
+                  </h3>
                 </div>
                 <a
                   href="/admin/artists"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="text-[10px] text-pink-500 hover:text-pink-600 font-bold flex items-center gap-1 self-start sm:self-center"
+                  className="text-sm text-[var(--admin-primary)] hover:underline"
                 >
-                  Go to Artist Management ↗
+                  People directory
                 </a>
               </div>
 
-              <div className="grid gap-6 md:grid-cols-3">
+              <div className="grid gap-4 md:grid-cols-3">
                 <ArtistSearchDropdown
                   label="Actors"
-                  placeholder="Type name to search..."
+                  placeholder="Search people"
                   type="actor"
                   selected={form.cast?.actors || []}
                   onChange={(val) =>
@@ -9082,7 +9087,7 @@ function SeriesView({
 
                 <ArtistSearchDropdown
                   label="Directors"
-                  placeholder="Type name to search..."
+                  placeholder="Search people"
                   type="director"
                   selected={form.cast?.directors || []}
                   onChange={(val) =>
@@ -9094,7 +9099,7 @@ function SeriesView({
 
                 <ArtistSearchDropdown
                   label="Writers"
-                  placeholder="Type name to search..."
+                  placeholder="Search people"
                   type="writer"
                   selected={form.cast?.writers || []}
                   onChange={(val) =>
@@ -9106,16 +9111,6 @@ function SeriesView({
               </div>
             </div>
 
-            <div className="grid gap-6 sm:grid-cols-2">
-              <MultiSelectField
-                label="Categories / Genres"
-                placeholder="Select genres..."
-                options={genresList}
-                selected={form.genres}
-                onChange={(val) => setForm({ ...form, genres: val.join(", ") })}
-                disabled={submitting}
-              />
-            </div>
             {editing && !localeDraft?.row && !editing.localizations?.length && (
             <div className="grid gap-6 sm:grid-cols-2">
               <ImageUploadField
@@ -9151,60 +9146,15 @@ function SeriesView({
             </div>
 
             )}
-            <div className="flex flex-wrap items-center gap-x-8 gap-y-3 py-3 border-t border-b border-[var(--admin-border)]">
-
-              <div className="flex items-center gap-2">
-                <label className="switch-lib">
-                  <input
-                    className="trend"
-                    type="checkbox"
-                    checked={!!form.isTrending}
-                    onChange={(e) =>
-                      handleFormFlagChange("isTrending", e.target.checked)
-                    }
-                  />
-                  <span className="slider-lib"></span>
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-3 border-t border-[var(--admin-border)] pt-4">
+              {[["isTrending", "Trending"], ["isBlockbuster", "Blockbuster"], ["isFeatured", "Featured"]].map(([key, label]) => (
+                <label key={key} className="flex items-center gap-2 text-sm font-semibold">
+                  <input type="checkbox" checked={Boolean(form[key])}
+                    onChange={(event) => handleFormFlagChange(key, event.target.checked)} />
+                  {label}
                 </label>
-                <span className="text-sm font-semibold text-[var(--admin-foreground)]">
-                  Trending
-                </span>
-              </div>
-              <div className="flex items-center gap-2">
-                <label className="switch-lib">
-                  <input
-                    className="block"
-                    type="checkbox"
-                    checked={!!form.isBlockbuster}
-                    onChange={(e) =>
-                      handleFormFlagChange(
-                        "isBlockbuster",
-                        e.target.checked,
-                      )
-                    }
-                  />
-                  <span className="slider-lib"></span>
-                </label>
-                <span className="text-sm font-semibold text-[var(--admin-foreground)]">
-                  Blockbuster
-                </span>
-              </div>
-              <div className="flex items-center gap-2">
-                <label className="switch-lib">
-                  <input
-                    type="checkbox"
-                    checked={!!form.isFeatured}
-                    onChange={(e) =>
-                      handleFormFlagChange("isFeatured", e.target.checked)
-                    }
-                  />
-                  <span className="slider-lib"></span>
-                </label>
-                <span className="text-sm font-semibold text-[var(--admin-foreground)]">
-                  Featured
-                </span>
-              </div>
+              ))}
             </div>
-
           </fieldset>
         </form>
         {editing && canEdit && <div className="mt-5 flex flex-wrap items-center justify-end gap-2 border-t border-[var(--admin-border)] pt-4">
