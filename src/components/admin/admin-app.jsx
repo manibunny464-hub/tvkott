@@ -718,6 +718,7 @@ function ImageUploadField({
   const [isRemoved, setIsRemoved] = useState(false);
   const [previewUrl, setPreviewUrl] = useState(currentUrl || "");
   const [isDragging, setIsDragging] = useState(false);
+  const [fileError, setFileError] = useState("");
 
   const hint = IMAGE_DIMENSION_HINTS[hintKey] || {
     recommended: "Flexible",
@@ -746,6 +747,7 @@ function ImageUploadField({
     if (fileInputRef.current) {
       fileInputRef.current.value = "";
     }
+    setFileError("");
     setIsRemoved(true);
     setPreviewUrl("");
     if (onFileChange) {
@@ -756,122 +758,75 @@ function ImageUploadField({
     }
   };
 
-  const handleFileInputChange = (event) => {
-    const selectedFile = event.target.files?.[0] || null;
-    setIsRemoved(false);
-    onFileChange(selectedFile);
-  };
-
-  const handleDrop = (e) => {
-    e.preventDefault();
-    setIsDragging(false);
-    if (disabled) return;
-    const dropped = e.dataTransfer.files?.[0];
-    if (dropped && dropped.type.startsWith("image/")) {
-      setIsRemoved(false);
-      onFileChange(dropped);
+  function selectImage(candidate) {
+    if (disabled || !candidate) return;
+    if (!candidate.size || !candidate.type.startsWith("image/")) {
+      setFileError("Choose a valid, non-empty image.");
+      return;
     }
-  };
+    setFileError("");
+    setIsRemoved(false);
+    onFileChange(candidate);
+  }
+
+  function handleDrop(event) {
+    event.preventDefault();
+    setIsDragging(false);
+    selectImage(event.dataTransfer.files?.[0]);
+  }
+
+  const hasImage = Boolean(file || (!isRemoved && currentUrl));
 
   return (
-    <div className="space-y-1.5 rounded-[var(--radius-sm)] border border-[var(--admin-border)] bg-[var(--admin-surface)] p-3">
-      <div className="flex flex-wrap justify-between items-start gap-2">
-        <label className="text-xs font-bold uppercase tracking-wider text-[var(--admin-foreground)]">
-          {label}
-        </label>
-        <span className="text-[10px] bg-[var(--admin-soft)] px-2 py-0.5 rounded text-[var(--admin-primary)] font-semibold">
-          {hint.recommended}
-        </span>
+    <div className="flex min-w-0 flex-col gap-2.5 rounded-[var(--radius-sm)] border border-[var(--admin-border)] bg-[var(--admin-surface)] p-3">
+      <div className="flex min-h-6 flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        <span className="text-xs font-bold uppercase tracking-wider text-[var(--admin-foreground)]">{label}</span>
+        <span className="rounded bg-[var(--admin-soft)] px-2 py-0.5 text-xs font-medium text-[var(--admin-primary)]">{hint.recommended}</span>
       </div>
-
       <div
         className={cn(
-          "grid place-items-center overflow-hidden rounded-[var(--radius-sm)] border border-dashed relative group transition",
+          "relative grid place-items-center overflow-hidden rounded-[var(--radius-sm)] border border-dashed bg-[var(--admin-soft)]",
           compact ? "h-40" : "min-h-[140px]",
-          isDragging
-            ? "border-[var(--admin-primary)] bg-[var(--admin-soft)]"
-            : "border-[var(--admin-border)] bg-[var(--admin-soft)]",
-          !previewUrl && !disabled ? "cursor-pointer hover:border-[var(--admin-primary)]" : ""
+          isDragging ? "border-[var(--admin-primary)]" : "border-[var(--admin-border)]"
         )}
         style={compact ? undefined : { aspectRatio }}
-        onClick={() => {
-          if (!previewUrl && !disabled) {
-            fileInputRef.current?.click();
-          }
-        }}
-        onDragOver={(e) => {
-          e.preventDefault();
-          setIsDragging(true);
+        onDragOver={(event) => {
+          event.preventDefault();
+          if (!disabled) setIsDragging(true);
         }}
         onDragLeave={() => setIsDragging(false)}
         onDrop={handleDrop}
       >
         {previewUrl ? (
-          <div className="relative w-full h-full">
-            <img
-              src={previewUrl}
-              alt={`${label} preview`}
-              className={cn("h-full w-full", compact ? "object-contain" : "object-cover")}
-            />
-            {/* Top right prominent X button overlay on preview */}
-            {!disabled && (
-              <button
-                type="button"
-                onClick={handleClear}
-                className="absolute top-2 right-2 z-20 h-7 w-7 rounded-full bg-red-600/90 hover:bg-red-700 text-white shadow-lg flex items-center justify-center transition-all hover:scale-110 active:scale-95 cursor-pointer"
-                title={`Remove ${label}`}
-                aria-label={`Remove ${label}`}
-              >
-                <X size={15} strokeWidth={2.5} />
-              </button>
-            )}
-
-            {/* Hover overlay with Change Image */}
-            <div
-              className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity cursor-pointer"
-              onClick={() => !disabled && fileInputRef.current?.click()}
-            >
-              <span className="text-white text-xs font-semibold bg-[var(--admin-accent)] px-3 py-1 rounded shadow">
-                Change Image
-              </span>
-            </div>
-          </div>
+          <img src={previewUrl} alt={label + " preview"}
+            className={cn("absolute inset-0 h-full w-full", compact ? "object-contain" : "object-cover")} />
         ) : (
-          <div className="px-4 py-5 text-center text-xs text-[var(--admin-muted)] flex flex-col items-center gap-2 pointer-events-none">
-            <Image size={24} className="text-[var(--admin-muted)]" />
-            <span>Click to upload or drag & drop</span>
-          </div>
+          <button type="button" disabled={disabled} onClick={() => fileInputRef.current?.click()}
+            className="flex h-full w-full flex-col items-center justify-center gap-2 px-3 text-center text-sm text-[var(--admin-muted)] hover:text-[var(--admin-foreground)] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--admin-primary)] disabled:cursor-not-allowed">
+            <Image size={22} aria-hidden="true" />
+            <span className="font-semibold text-[var(--admin-foreground)]">Choose image</span>
+            {!disabled && <span className="text-xs">or drag and drop here</span>}
+            <span className="sr-only"> for {label}</span>
+          </button>
         )}
       </div>
-
-      <p className="text-[10px] text-[var(--admin-muted)] leading-tight">
-        {hint.note}
-      </p>
-
-      <div className="flex items-center gap-2">
-        <Input
-          ref={fileInputRef}
-          type="file"
-          accept="image/*"
-          onChange={handleFileInputChange}
-          disabled={disabled}
-          className="cursor-pointer text-xs"
-        />
-        {previewUrl || file || (!isRemoved && currentUrl) ? (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            onClick={handleClear}
-            disabled={disabled}
-            aria-label={`Clear ${label.toLowerCase()}`}
-            title={`Clear ${label.toLowerCase()}`}
-            className="text-red-500 hover:bg-red-500/10 hover:text-red-600 shrink-0"
-          >
-            <X size={16} />
-          </Button>
-        ) : null}
+      <input ref={fileInputRef} type="file" accept="image/*" hidden disabled={disabled} aria-label={label + " file"}
+        onChange={(event) => {
+          selectImage(event.currentTarget.files?.[0]);
+          event.currentTarget.value = "";
+        }} />
+      <div className="mt-auto flex min-h-9 flex-wrap items-center justify-between gap-x-3 gap-y-2">
+        <div className="min-w-0 flex-1 text-xs text-[var(--admin-muted)]">
+          <p>{hint.note}</p>
+          {file && <p className="truncate font-medium text-[var(--admin-foreground)]" title={file.name} role="status">{file.name}</p>}
+          {!file && hasImage && <p role="status">Saved image</p>}
+        </div>
+        {hasImage && !disabled && <div className="flex flex-wrap items-center gap-1">
+          <Button type="button" size="sm" variant="outline" aria-label={"Change " + label} onClick={() => fileInputRef.current?.click()}>Change</Button>
+          <Button type="button" size="sm" variant="ghost" aria-label={"Remove " + label} className="text-red-700" onClick={handleClear}>Remove</Button>
+        </div>}
       </div>
+      {fileError && <p role="alert" className="text-xs text-red-700">{fileError}</p>}
     </div>
   );
 }
