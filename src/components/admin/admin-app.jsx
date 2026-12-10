@@ -7723,8 +7723,6 @@ function MovieEditor({ editing, media, subtitles, onSaved, notify, canEdit }) {
     pricing: "free",
     isDownloadable: false,
     isTrending: false,
-    isBlockbuster: false,
-    isFeatured: false,
     isActive: false,
   });
   const [posterFile, setPosterFile] = useState(null);
@@ -7770,8 +7768,6 @@ function MovieEditor({ editing, media, subtitles, onSaved, notify, canEdit }) {
         pricing: editing.pricing || "free",
         isDownloadable: Boolean(editing.isDownloadable),
         isTrending: editing.isTrending || false,
-        isBlockbuster: editing.isBlockbuster || false,
-        isFeatured: editing.isFeatured || false,
         isActive: editing.isActive !== false,
       });
     } else {
@@ -7784,8 +7780,6 @@ function MovieEditor({ editing, media, subtitles, onSaved, notify, canEdit }) {
         pricing: "free",
     isDownloadable: false,
         isTrending: false,
-        isBlockbuster: false,
-        isFeatured: false,
         isActive: false,
       });
     }
@@ -7973,7 +7967,7 @@ function MovieEditor({ editing, media, subtitles, onSaved, notify, canEdit }) {
               />
             </div>
             )}
-            <div className="grid grid-cols-2 gap-4">
+            <div>
               <label className="flex items-center gap-2 text-sm font-semibold">
                 <input
                   type="checkbox"
@@ -7983,26 +7977,6 @@ function MovieEditor({ editing, media, subtitles, onSaved, notify, canEdit }) {
                   }
                 />
                 Trending
-              </label>
-              <label className="flex items-center gap-2 text-sm font-semibold">
-                <input
-                  type="checkbox"
-                  checked={form.isBlockbuster}
-                  onChange={(e) =>
-                    setForm({ ...form, isBlockbuster: e.target.checked })
-                  }
-                />
-                Blockbuster
-              </label>
-              <label className="flex items-center gap-2 text-sm font-semibold">
-                <input
-                  type="checkbox"
-                  checked={form.isFeatured}
-                  onChange={(e) =>
-                    setForm({ ...form, isFeatured: e.target.checked })
-                  }
-                />
-                Featured
               </label>
             </div>
             <section className="space-y-3 border-t border-[var(--admin-border)] pt-4">

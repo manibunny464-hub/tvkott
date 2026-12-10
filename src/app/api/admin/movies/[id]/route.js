@@ -158,6 +158,9 @@ export async function PUT(request, { params }) {
   const payload = await buildContentPayload({ data, formData, type: 'movie' });
   if (data.detailsOnly === 'true') {
     for (const field of ['title', 'slug', 'description', 'language', 'languages']) delete payload[field];
+    for (const field of ['isBlockbuster', 'isFeatured']) {
+      if (data[field] === undefined) delete payload[field];
+    }
   }
   applyLanguageDraft(payload, localized, existingLocalization);
   delete payload.isActive;
